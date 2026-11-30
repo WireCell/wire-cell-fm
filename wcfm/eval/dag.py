@@ -179,6 +179,15 @@ queue 1
 """
 
 
+def _upcast_arg(extract_flags: tuple[str, ...]) -> str:
+    """`stale.sh`'s fourth argument: `0`, or the upcast mode the extract nodes will write."""
+    for f in extract_flags:
+        if f.startswith("--upcast"):
+            value = f.partition("=")[2]
+            return "parent" if value in ("", "true", "1") else value
+    return "0"
+
+
 def build_dag(plan: DagPlan) -> dict[Path, str]:
     """Every file the DAG needs, as `{path: contents}`. Writes nothing.
 
@@ -277,7 +286,8 @@ def build_dag(plan: DagPlan) -> dict[Path, str]:
             # retries; `PRE_SKIP` is what makes that exit code "skip the job, mark the node
             # done", so the probes below it still run.
             f"SCRIPT PRE {ex_name} {dag_dir / 'stale.sh'} {ckpt} {store} {plan.taps or '-'} "
-            f"{int(any(f.startswith('--upcast') for f in plan.extract_flags))}",
+            f"{_upcast_arg(plan.extract_flags)} "
+            f"{int('instance' in plan.stages.split(','))}",
             f"PRE_SKIP {ex_name} 1",
             f"RETRY {ex_name} {plan.retry}",
             f"RETRY {pr_name} {plan.retry}",
@@ -326,7 +336,8 @@ _STALE_SH = """#!/bin/bash
 # Skip an extraction that is already current. Written by `wcfm eval submit`.
 #
 #   $1 checkpoint   $2 store directory   $3 taps requested (comma-separated, `-` for none)
-#   $4 1 when the taps are to be upcast
+#   $4 0 when the taps keep their own coordinates, else the upcast mode (parent or idw)
+#   $5 1 when the probes include the instance stage, which needs the store's instance pool
 #
 # An extraction is current when provenance.json's checkpoint_sha256 matches this checkpoint's
 # bytes and it holds every requested tap, upcast when asked. Comparing modification times is
@@ -339,6 +350,7 @@ ckpt=$1
 store=$2
 taps=${3:--}
 upcast=${4:-0}
+instance=${5:-1}
 prov="${store}/provenance.json"
 
 [ -f "$prov" ] || { echo "no ${prov}: extracting"; exit 0; }
@@ -353,11 +365,17 @@ want = [t for t in sys.argv[2].split(",") if t and t != "-"]
 strides = p.get("tap_strides") or {}
 if any(t not in (p.get("taps") or []) for t in want):
     print("missing-tap")
-elif sys.argv[3] == "1" and any(int(strides.get(t, 1)) != 1 for t in want):
+elif sys.argv[3] != "0" and any(int(strides.get(t, 1)) != 1 for t in want):
     print("not-upcast")
+elif sys.argv[3] != "0" and want and {True: "parent"}.get(
+    (p.get("extra") or {}).get("upcast"), (p.get("extra") or {}).get("upcast")
+) != sys.argv[3]:
+    print("upcast-mode")
+elif sys.argv[4] == "1" and int((p.get("pool_spec") or {}).get("instance_max_queries", 1)) == 0:
+    print("no-instance-pool")
 else:
     print(p.get("checkpoint_sha256", ""))
-' "$prov" "$taps" "$upcast")
+' "$prov" "$taps" "$upcast" "$instance")
 actual=$(sha256sum "$ckpt" | cut -d" " -f1)
 
 if [ -n "$recorded" ] && [ "$recorded" = "$actual" ]; then

@@ -52,6 +52,7 @@ submit options:
   --probe-taps=a,b      taps the probes score, `+` joins taps (out+dec_half); a strided
                         tap needs --upcast. Not `out` goes to probes/<tap>/ (default: out)
   --upcast              forwarded to every extract node (see extract options)
+  --no-instance         forwarded to every extract node; needs `instance` left out of --stages
   --rows=all|pooled     row space                (default: all)
   --max-images=N        cap on EVENTS            (default: 10000)
   --eval-set-root=P     share an eval set across runs
@@ -75,8 +76,9 @@ extract options:
   --epochs=1,5,10     which checkpoints (default: all in checkpoints/, latest.pt excluded)
   --sources=a,b       branches to write            (default: student,teacher; missing dropped)
   --taps=a,b          named intermediates as well as the final map  (default: none)
-  --upcast            write strided taps on the pixel rows, each pixel taking its parent's
-                      features, so the probes can score them (default: own coordinates)
+  --upcast[=idw]      write strided taps on the pixel rows so the probes can score them: each
+                      pixel takes its parent's features, or with =idw an inverse-distance
+                      average over the parent's 3x3 neighbourhood (default: own coordinates)
   --max-images=N      cap on EVENTS, not batches   (default: 10000)
   --batch-size=N      (default: the run's PER-RANK batch, because extraction is one process;
                       warpconvnet's hash table packs the batch index into 9 bits and refuses
@@ -88,6 +90,9 @@ extract options:
   --rows=all|pooled   write every pixel, or only the pooled rows      (default: all)
   --pool-per-class=N  balanced pool size per class (default: 10000, probe_pid's own)
   --pool-seed=N       seed for the split and pools (default: 42)
+  --no-instance       draw no instance pool: under --rows=pooled the store then holds about
+                      2.9 M rows rather than every pixel (~18x smaller). The instance probe
+                      cannot run on it; leave `instance` out of --stages
   --device=cuda|cpu   (default: cuda if available)
   --eval-set-root=P   share an eval set across runs (default: <run_dir>/features/eval_set)
   --data=NAME         the production to score on (default:
@@ -321,11 +326,12 @@ def _extract(argv: list[str]) -> int:
             loader=loader,
             sources=sources,
             taps=taps,
-            upcast=bool(flags.get("upcast")),
+            upcast=flags.get("upcast"),
             max_images=max_images,
             rows=rows,
             pool_per_class=pool_per_class,
             pool_seed=pool_seed,
+            no_instance=bool(flags.get("no-instance")),
             device=device,
             batch_size=batch_size,
             seed=seed,
@@ -525,6 +531,14 @@ def _submit(argv: list[str]) -> int:
             file=sys.stderr,
         )
         return 2
+    stages = flags.get("stages", "pid,knn,overlap,instance,vertex,event,spectrum")
+    if flags.get("no-instance") and "instance" in stages.split(","):
+        print(
+            "wcfm eval submit: --no-instance draws no instance pool, so the instance probe would "
+            "fail on every node; drop `instance` from --stages",
+            file=sys.stderr,
+        )
+        return 2
 
     # The checkout is packaged, not read in place: every node transfers one archive of this
     # tree (`wcfm/cli/jobpack.py`) and unpacks it into its own scratch. A DAG's later nodes
@@ -569,7 +583,7 @@ def _submit(argv: list[str]) -> int:
         request_memory_gpu=os.environ.get("WCFM_REQUEST_MEMORY", DagPlan.request_memory_gpu),
         checkpoints=checkpoints,
         eval_set_root=Path(flags.get("eval-set-root", out_root / "eval_set")),
-        stages=flags.get("stages", "pid,knn,overlap,instance,vertex,event,spectrum"),
+        stages=stages,
         probe_taps=flags.get("probe-taps", "out"),
         sources=flags.get("sources", "student,teacher"),
         taps=flags.get("taps", ""),
@@ -578,7 +592,9 @@ def _submit(argv: list[str]) -> int:
         retry=int(flags.get("retry", 2)),
         max_extract=int(flags.get("maxjobs", 0)),
         extract_flags=tuple(
-            f"--{k}={flags[k]}" for k in ("data", "batch-size", "upcast") if k in flags
+            f"--{k}={flags[k]}"
+            for k in ("data", "batch-size", "upcast", "no-instance")
+            if k in flags
         ),
     )
 

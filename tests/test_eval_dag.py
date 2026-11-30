@@ -375,17 +375,26 @@ def test_a_store_without_the_requested_or_upcast_tap_is_re_extracted(tmp_path):
     store = tmp_path / "store"
     store.mkdir()
 
-    def run(prov, taps, upcast):
+    def run(prov, taps, upcast, instance="1"):
         prov = {"checkpoint_sha256": hashlib.sha256(b"weights").hexdigest(), **prov}
         (store / "provenance.json").write_text(json.dumps(prov))
-        args = ["bash", str(script), str(ckpt), str(store), taps, upcast]
+        args = ["bash", str(script), str(ckpt), str(store), taps, upcast, instance]
         return subprocess.run(args, capture_output=True).returncode
 
     out_only = {"taps": ["out"], "tap_strides": {"out": 1}}
     strided = {"taps": ["out", "dec_half"], "tap_strides": {"out": 1, "dec_half": 2}}
-    upcast = {"taps": ["out", "dec_half"], "tap_strides": {"out": 1, "dec_half": 1}}
+    upcast = {"taps": ["out", "dec_half"], "tap_strides": {"out": 1, "dec_half": 1},
+              "extra": {"upcast": True}}
+    idw = {**upcast, "extra": {"upcast": "idw"}}
     assert run(out_only, "-", "0") == 1  # current: skip
-    assert run(out_only, "dec_half", "1") == 0  # tap missing: extract
-    assert run(strided, "dec_half", "1") == 0  # written strided: extract
+    assert run(out_only, "dec_half", "parent") == 0  # tap missing: extract
+    assert run(strided, "dec_half", "parent") == 0  # written strided: extract
     assert run(strided, "dec_half", "0") == 1
-    assert run(upcast, "dec_half", "1") == 1
+    assert run(upcast, "dec_half", "parent") == 1  # an older store records `True`
+    assert run(upcast, "dec_half", "idw") == 0  # the other mode: extract
+    assert run(idw, "dec_half", "idw") == 1
+    assert run(idw, "dec_half", "parent") == 0
+    # a store drawn without the instance pool serves probes that skip instance, not others
+    lean = {**out_only, "pool_spec": {"instance_max_queries": 0}}
+    assert run(lean, "-", "0", "0") == 1
+    assert run(lean, "-", "0", "1") == 0

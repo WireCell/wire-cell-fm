@@ -208,6 +208,24 @@ def test_upcast_raises_on_a_row_without_a_parent_and_handles_a_trailing_empty_im
     assert upcast(images_of([[0, 0]]), images_of([[1, 2]], []), 4).tolist() == [[0.0]]
 
 
+def test_idw_upcast_leans_toward_the_neighbouring_cell_and_matches_parent_inside_one():
+    """A pixel at the centre of a cell with no coarse neighbour takes its parent's features;
+    near the edge shared with a present neighbour the average moves toward that neighbour,
+    weighted by inverse distance between centres, and a neighbour off the canvas is ignored."""
+    coarse = images_of([[0, 0], [1, 0]])  # features 0 and 1, cells of 4x4 pixels
+    fine = images_of([[1, 1], [3, 1], [4, 1]])
+    parent = upcast(coarse, fine, 4)[:, 0].tolist()
+    idw = upcast(coarse, fine, 4, "idw")[:, 0]
+    assert parent == [0.0, 0.0, 1.0]
+    assert 0.0 < idw[0] < idw[1] < 0.5 < idw[2] < 1.0
+    # pixel (3, 1): centre (3.5, 1.5); cell centres (2, 2) and (6, 2)
+    d_own, d_nb = (1.5**2 + 0.5**2) ** 0.5, (2.5**2 + 0.5**2) ** 0.5
+    w_own, w_nb = 1 / (d_own + 1e-3), 1 / (d_nb + 1e-3)
+    assert abs(float(idw[1]) - w_nb / (w_own + w_nb)) < 1e-5
+    with pytest.raises(ValueError, match="upcast mode"):
+        upcast(coarse, fine, 4, "bilinear")
+
+
 def test_bf16_autocast_is_refused():
     """The refusal comes before the first convolution, so the CPU reaches it; without autocast
     or under fp16 the forward goes on to the convolution, which wants CUDA."""
