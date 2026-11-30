@@ -536,3 +536,53 @@ def test_dense_cells_injected_at_the_input_train_charge_and_occupancy(shared_tmp
         .splitlines()
     ]
     assert all("charge_missed" in r and "loss_occ" in r for r in rows)
+
+
+def test_supervised_pid_trains_on_the_real_backbone(shared_tmp):
+    """The whole image in, no masker: `out` is on the input rows in their order, which is
+    the join `PidTerm` relies on."""
+    import numpy as np
+    from lightning_fabric import Fabric
+    from torch.utils.data import DataLoader
+
+    from wcfm.engine.trainer import Trainer
+    from wcfm.model.modules import NoTeacher
+    from wcfm.model.terms import PidTerm
+
+    from .test_engine import cfg
+
+    torch.manual_seed(0)
+    rng = np.random.default_rng(0)
+    batches = []
+    for seed in range(3):
+        b = make_batch((300, 250), width=W, height=H, seed=seed, blob=True)
+        b.meta["pixel_labels"] = [
+            rng.integers(0, 7, len(x)).astype(np.int8) for x in b.meta["pixel_labels"]
+        ]
+        batches.append(b)
+    module = SslModule(
+        backbone=MinkUNetAttention(
+            encoding_range=64,
+            stage3=True,
+            bottleneck_depth=2,
+            inject_roles=("masked", "candidate"),
+            inject_at="input",
+            bottleneck_prenorm=True,
+            token_norm=True,
+        ),
+        terms={"pid": PidTerm()},
+        augment=Augment(),
+        teacher=NoTeacher(),
+    )
+    before = module.terms["pid"].head.block.weight.detach().clone()
+    trainer = Trainer(
+        cfg(shared_tmp, optim__epochs=1, metrics__step_cadence=1, run__precision="32-true"),
+        module,
+        fabric=Fabric(accelerator="cuda", devices=1, precision="32-true"),
+        loader=DataLoader(batches, batch_size=None, shuffle=False),
+        run_dir=shared_tmp / "gpu_pid",
+    )
+    result = trainer.fit()
+    assert result["steps"] == 3 and result["skipped_nonfinite"] == 0
+    after = module.terms["pid"].head.block.weight.detach()
+    assert not torch.equal(after.cpu(), before.cpu())

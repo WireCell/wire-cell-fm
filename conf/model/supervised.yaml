@@ -1,0 +1,11 @@
+# @package _global_
+# Supervised per-pixel PID: the whole image goes in, every truth-carrying pixel is classified.
+# No cropper, no masker, no teacher.
+defaults:
+  - /model/module@model: ssl
+  - /model/backbone: attn_mae
+  - /model/teacher: none
+  - /model/augment: none
+  - /model/normalize: log
+  - /model/term@model.terms.pid: pid
+  - _self_

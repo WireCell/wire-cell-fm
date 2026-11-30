@@ -1,0 +1,50 @@
+# @package _global_
+#
+# The supervised reference: per-pixel PID from scratch on the backbone of the Direction A MAE
+# (`wcfm_mae_dense_input_c1_occw000`: the U-Net at width 128 with `stage3`, a pre-norm bottleneck
+# of 8 blocks, `masked` and `candidate` tokens at the input). The tokens are built and never
+# injected; they are kept so a checkpoint of that MAE loads strictly through `model.init_from`,
+# which is how the fine-tuning arm starts from it.
+#
+# The 2M training production has event-level truth only, so this trains on the Michel-fix
+# production, whose shards 0-9 are the shared eval set: `skip_shards: 10` leaves 189,740 events,
+# none of them scored. An epoch is 5,929 steps at batch 32. Optimiser and schedule are the MAE's.
+#
+#   env WCFM_PYENV=<venv> wcfm submit +experiment=pid_supervised
+
+defaults:
+  - override /model: supervised
+  - override /data: fdhd_smeared_200k_mixed_michelfix_sharded
+  - _self_
+
+run:
+  name: wcfm_pid_supervised_dirA
+  save_every: 3
+  save_at: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+
+data:
+  global_batch_size: 32
+  skip_shards: 10
+  return_pixel_truth: true
+
+model:
+  backbone:
+    widths: [64, 64, 128, 128]
+    out_dim: 128
+    stage3: true
+    bottleneck_depth: 8
+    encoding_range: 160
+    encoding_dim: 16
+    attn_ch: 256
+    bottleneck_prenorm: true
+    inject_roles: [masked, candidate]
+    inject_at: input
+    token_norm: true
+
+optim:
+  epochs: 50
+  lr: 6.0e-5
+  min_lr: 1.0e-6
+  weight_decay: 0.04
+  weight_decay_end: 0.1
+  warmup_epochs: 5

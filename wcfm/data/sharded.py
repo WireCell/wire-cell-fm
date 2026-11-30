@@ -86,6 +86,10 @@ class ShardedDataset(IterableDataset):
     full shard is read once per `epoch_split` epochs, and epoch `e` reads the same shards
     whichever epoch came before it, so a resume at an epoch boundary continues the pass.
 
+    `skip_shards` drops the first that many shards, in sorted order, before `n_subset` caps
+    the rest: a run that trains on the production an eval set was cut from excludes that set's
+    shards this way.
+
     Attributes:
         apa  (int|None):  APA number from metadata.json (None if absent).
         view (str|None):  wire-plane view from metadata.json (None if absent).
@@ -101,6 +105,7 @@ class ShardedDataset(IterableDataset):
         return_extra_truth: bool = False,
         return_rich_truth: bool = False,
         n_subset: int = -1,
+        skip_shards: int = 0,
         rank: int = 0,
         world_size: int = 1,
         num_workers: int = 0,
@@ -146,6 +151,18 @@ class ShardedDataset(IterableDataset):
             # fallback: assume full shards (last may be partial, this is approximate)
             n_samples = len(self.shards) * 1000
             print(f"Warning: metadata.json not found in {root_dir}, __len__ is approximate")
+
+        if skip_shards:
+            # Every shard but the last is full, so the skipped ones hold `per_shard` each.
+            if not 0 < skip_shards < len(self.shards):
+                raise ValueError(
+                    f"skip_shards must be in 1..{len(self.shards) - 1} for {root_dir}, "
+                    f"got {skip_shards}"
+                )
+            with h5py.File(self.shards[0], "r") as f:
+                per_shard = int(f["offsets"].shape[0]) - 1
+            self.shards = self.shards[skip_shards:]
+            n_samples -= skip_shards * per_shard
 
         if n_subset > 0:
             # Cap at shard granularity: shards are creation-shuffled, so a

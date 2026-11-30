@@ -18,6 +18,7 @@ from .losses import (
     two_stage_mean,
 )
 from .occupancy import FullOccupancyTerm, OccupancyTerm
+from .pid import PidTerm, balanced_cross_entropy
 
 __all__ = [
     "ChamferTerm",
@@ -30,10 +31,12 @@ __all__ = [
     "GroupTerm",
     "OccupancyTerm",
     "FullOccupancyTerm",
+    "PidTerm",
     "PixelDINOLoss",
     "Term",
     "TermBase",
     "TermOutput",
+    "balanced_cross_entropy",
     "charge_loss",
     "distill_loss",
     "gather_at_coords",

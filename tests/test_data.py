@@ -287,6 +287,42 @@ def test_epoch_split_is_refused_off_the_sharded_backend():
         build_loader(cfg)
 
 
+def test_skip_shards_is_refused_off_the_sharded_backend():
+    from omegaconf import OmegaConf
+
+    from wcfm.data.build import build_loader
+
+    cfg = OmegaConf.create({"backend": "packed", "skip_shards": 10, "global_batch_size": 8})
+    with pytest.raises(ValueError, match="skip_shards"):
+        build_loader(cfg)
+
+
+@pytest.mark.needs_data
+def test_skip_shards_drops_the_leading_shards_before_the_subset():
+    """The Michel-fix eval set is shards 0-9 of this production; a run training on the rest
+    sets `skip_shards=10` and must never read them."""
+    import h5py
+
+    from wcfm.data.sharded import ShardedDataset
+
+    full = ShardedDataset(str(SHARD_DIR), batch_size=8, shuffle=False)
+    ds = ShardedDataset(str(SHARD_DIR), batch_size=8, shuffle=False, skip_shards=10)
+    assert ds.shards == full.shards[10:]
+    assert len(ds) == len(full) - 10 * full._per_shard // 8
+    sub = ShardedDataset(str(SHARD_DIR), batch_size=8, skip_shards=10, n_subset=1500)
+    assert sub.shards == full.shards[10:12]
+
+    held = set()
+    for path in full.shards[:10]:
+        with h5py.File(path, "r") as f:
+            held.update(f["event_key"][:].tolist())
+    first = next(iter(ds))
+    keys = [k.encode() if isinstance(k, str) else k for k in first.meta["event_key"]]
+    assert keys and not held & set(keys)
+    with pytest.raises(ValueError, match="skip_shards"):
+        ShardedDataset(str(SHARD_DIR), batch_size=8, skip_shards=len(full.shards))
+
+
 @pytest.mark.needs_data
 def test_epoch_split_cuts_each_pass_into_equal_epochs_that_cover_it():
     """Epoch-based checkpoints and schedules on a set whose pass is too long to wait for."""

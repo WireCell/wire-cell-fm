@@ -268,6 +268,15 @@ class DistillTermConfig:
 
 
 @dataclass
+class PidTermConfig:
+    """Supervised per-pixel PID over the six probe classes; needs `data.return_pixel_truth`."""
+
+    _target_: str = "wcfm.model.terms.PidTerm"
+    weight: float = 1.0
+    n_classes: int = 6
+
+
+@dataclass
 class ChamferTermConfig:
     """`channels` is 4 to rebuild `(x, y, z, log_q)` per point, 3 for positions alone."""
 
@@ -379,6 +388,7 @@ GROUPS: tuple[tuple[str, str, type], ...] = (
     ("model/term", "base_occupancy_full", FullOccupancyTermConfig),
     ("model/term", "base_chamfer", ChamferTermConfig),
     ("model/term", "base_energy", EnergyTermConfig),
+    ("model/term", "base_pid", PidTermConfig),
 )
 
 
