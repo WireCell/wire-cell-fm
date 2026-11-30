@@ -414,15 +414,16 @@ def test_grown_candidates_have_a_quarter_parent_only_with_grow_enc2(device, grow
 
 
 @pytest.mark.parametrize(
-    "charge_taps, grow_enc2, used",
+    "charge_taps, grow_enc2, token_norm, used",
     [
-        (("enc0", "enc2"), False, ("enc0__masked", "enc2__masked", "enc1__candidate")),
-        (("enc0",), True, ("enc0__masked", "enc1__candidate", "enc2__candidate")),
+        (("enc0", "enc2"), False, False, ("enc0__masked", "enc2__masked", "enc1__candidate")),
+        (("enc0",), True, False, ("enc0__masked", "enc1__candidate", "enc2__candidate")),
+        (("enc0",), True, True, ("enc0__masked", "enc1__candidate", "enc2__candidate")),
     ],
-    ids=["masked_enc2", "grow_enc2"],
+    ids=["masked_enc2", "grow_enc2", "grow_enc2_token_norm"],
 )
 def test_grown_occupancy_with_charge_trains_on_the_real_backbone(
-    shared_tmp, charge_taps, grow_enc2, used
+    shared_tmp, charge_taps, grow_enc2, token_norm, used
 ):
     """Charge at the masked pixels plus grown occupancy on three region-wiped copies, through
     the Trainer, with the stride-4 skip given either the `masked` token at the removed pixels or
@@ -445,6 +446,7 @@ def test_grown_occupancy_with_charge_trains_on_the_real_backbone(
             bottleneck_depth=2,
             inject_roles=("masked", "candidate"),
             inject_enc2=True,
+            token_norm=token_norm,
         ),
         terms={
             "charge": ChargeTerm(weight=2.0, inject_taps=charge_taps),
@@ -464,9 +466,73 @@ def test_grown_occupancy_with_charge_trains_on_the_real_backbone(
         module,
         fabric=Fabric(accelerator="cuda", devices=1, precision="32-true"),
         loader=batch_loader(steps=3, counts=(300, 250), width=W, height=H, blob=True),
-        run_dir=shared_tmp / f"gpu_mae_grown_{int(grow_enc2)}",
+        run_dir=shared_tmp / f"gpu_mae_grown_{int(grow_enc2)}{int(token_norm)}",
     )
     result = trainer.fit()
     assert result["steps"] == 3 and result["skipped_nonfinite"] == 0
     for k in used:
         assert not torch.equal(module.backbone.tokens[k].detach().cpu(), before[k].cpu()), k
+
+
+def test_dense_cells_injected_at_the_input_train_charge_and_occupancy(shared_tmp):
+    """Direction A: a `candidate` token at every pixel of every wiped cell, entering after
+    `conv0`; occupancy per pixel at `dec_full`; charge places no token and reads the rows the
+    grid created. 16x25 cells do not tile the 64x64 canvas, so partial cells are clipped."""
+    from lightning_fabric import Fabric
+
+    from wcfm.engine.trainer import Trainer
+    from wcfm.model.augment import RegionMasker
+    from wcfm.model.modules import NoTeacher
+    from wcfm.model.terms import FullOccupancyTerm
+
+    from .test_engine import cfg
+
+    random.seed(0)
+    torch.manual_seed(0)
+    module = SslModule(
+        backbone=MinkUNetAttention(
+            encoding_range=64,
+            stage3=True,
+            bottleneck_depth=2,
+            inject_roles=("candidate",),
+            inject_at="input",
+            bottleneck_prenorm=True,
+            token_norm=True,
+        ),
+        terms={
+            "charge": ChargeTerm(weight=2.0, inject=False),
+            "occupancy": FullOccupancyTerm(weight=0.3, candidates="dense"),
+        },
+        augment=Augment(
+            masker=RegionMasker(
+                image_w=W,
+                image_h=H,
+                cell_w=16,
+                cell_h=25,
+                wipe_max=0.5,
+                build_candidates=True,
+                cand_stride=1,
+            ),
+        ),
+        teacher=NoTeacher(),
+    )
+    before = module.backbone.tokens["enc0__candidate"].detach().clone()
+    trainer = Trainer(
+        cfg(shared_tmp, optim__epochs=1, metrics__step_cadence=1, run__precision="32-true"),
+        module,
+        fabric=Fabric(accelerator="cuda", devices=1, precision="32-true"),
+        loader=batch_loader(steps=3, counts=(300, 250), width=W, height=H, blob=True),
+        run_dir=shared_tmp / "gpu_mae_dense_input",
+    )
+    result = trainer.fit()
+    assert result["steps"] == 3 and result["skipped_nonfinite"] == 0
+    assert not torch.equal(module.backbone.tokens["enc0__candidate"].detach().cpu(), before.cpu())
+    import json
+
+    rows = [
+        json.loads(line)
+        for line in (shared_tmp / "gpu_mae_dense_input" / "metrics" / "step.jsonl")
+        .read_text()
+        .splitlines()
+    ]
+    assert all("charge_missed" in r and "loss_occ" in r for r in rows)

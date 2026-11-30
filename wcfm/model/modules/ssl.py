@@ -232,6 +232,17 @@ class SslModule(nn.Module):
             check = getattr(term, "validate_normalize", None)
             if check is not None:
                 check(self.normalize)
+        if getattr(self.backbone, "inject_at", "skips") == "input":
+            asks = [n for n, t in self.terms.items() if "candidate" in t.inject_roles]
+            shows = [n for n, t in self.terms.items() if "masked" in t.inject_roles]
+            if asks and shows:
+                # Tokens at the input reach every layer, so a `masked` token at the removed
+                # pixels tells the occupancy head where charge was.
+                raise ValueError(
+                    f"terms {shows} inject at the removed pixels and terms {asks} ask where "
+                    "charge was, with model.backbone.inject_at: input; give the charge term "
+                    "inject: false and let a dense occupancy grid provide the rows"
+                )
         if (
             masker is not None
             and masker.requires_full_canvas
@@ -243,31 +254,6 @@ class SslModule(nn.Module):
                 f"{type(masker).__name__} masks on a grid over the full canvas and cannot run "
                 "on a crop; select model/augment=mask_only, or a pixel or block masker"
             )
-        self._validate_occupancy_grid(masker)
-
-    def _validate_occupancy_grid(self, masker: Any) -> None:
-        """The masker's cell must tile the resolution the occupancy question is asked at.
-
-        A cell that does not divide the read stride puts part of a wiped cell in a
-        half-resolution voxel the rest of which survived: the candidate at that voxel is
-        labelled from the removed set, but the feature it reads was never fully removed, so the
-        label and the input disagree on a rim of every cell. Nothing in the loss shows it --
-        the run trains on slightly wrong targets.
-        """
-        for name, term in self.terms.items():
-            stride = getattr(term, "READ_STRIDE", None)
-            # Grown candidates are labelled from the unmasked image, not from the removed set.
-            if stride is None or masker is None or getattr(term, "grown", False):
-                continue
-            for axis in ("cell_w", "cell_h"):
-                cell = getattr(masker, axis, None)
-                if cell is not None and int(cell) % int(stride):
-                    raise ValueError(
-                        f"term {name!r} reads occupancy at stride {stride} and the masker's "
-                        f"{axis} is {cell}, which it does not divide; every cell would carry "
-                        f"a mislabelled rim. Set model.augment.masker.{axis} to a multiple "
-                        f"of {stride}"
-                    )
 
     # ---------------------------------------------------------------- the reduced unit
 

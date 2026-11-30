@@ -1,0 +1,5 @@
+# Focal BCE per pixel over the masker's enumerated occupancy candidates, injected at `enc0` and
+# read at the full-resolution decoder output. Meant for `candidates: dense` with
+# `inject_at: input`.
+defaults:
+  - base_occupancy_full

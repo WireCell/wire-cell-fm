@@ -17,7 +17,7 @@ from .losses import (
     occupancy_loss,
     two_stage_mean,
 )
-from .occupancy import OccupancyTerm
+from .occupancy import FullOccupancyTerm, OccupancyTerm
 
 __all__ = [
     "ChamferTerm",
@@ -29,6 +29,7 @@ __all__ = [
     "EnergyTerm",
     "GroupTerm",
     "OccupancyTerm",
+    "FullOccupancyTerm",
     "PixelDINOLoss",
     "Term",
     "TermBase",

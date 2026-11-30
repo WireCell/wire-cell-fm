@@ -318,3 +318,22 @@ def test_inject_enc2_adds_a_stride4_site_and_its_tokens_only_when_asked():
     assert all(torch.equal(a[k], b[k]) for k in a)
     with pytest.raises(ValueError, match="needs stage3"):
         MinkUNetAttention(encoding_range=64, inject_enc2=True)
+
+
+def test_token_norm_fixes_every_token_at_root_width_and_keeps_its_gradient():
+    """With `token_norm` each token reaches the skip at norm √width whatever its stored norm,
+    and the stored vector still receives a gradient (its direction is learned)."""
+    roles = ("masked", "candidate")
+    m = MinkUNetAttention(
+        encoding_range=64, stage3=True, inject_roles=roles, inject_enc2=True, token_norm=True
+    )
+    m.tokens["enc2__candidate"].data.mul_(40.0)
+    for tap in ("enc0", "enc1", "enc2"):
+        for role, t in m._tokens_at(tap).items():
+            assert torch.isclose(t.norm(), torch.tensor(m.tap_dim(tap) ** 0.5)), (tap, role)
+    probe = torch.randn(m.tap_dim("enc2"))
+    (m._tokens_at("enc2")["candidate"] @ probe).backward()
+    assert m.tokens["enc2__candidate"].grad.abs().sum() > 0
+    free = MinkUNetAttention(encoding_range=64, stage3=True, inject_roles=roles, inject_enc2=True)
+    assert free._tokens_at("enc2")["candidate"].norm() < 1.0
+    assert set(free.state_dict()) == set(m.state_dict())

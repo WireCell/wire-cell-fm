@@ -43,6 +43,13 @@ the visible pixels alone. A `masked` token at `enc2` must not be added: placed a
 pixels, it gives a `dec_half` row a token parent exactly when its block lost a pixel, which
 answers the question. The backbone refuses a coordinate requested under both roles.
 
+With `candidates="dense"` the masker's enumeration is scored whole: every candidate of every
+wiped cell, no negatives cap. The token set is then the wiped cells' full grid, which depends on
+which cells were wiped and not on where their pixels were; a cap would make the number of
+tokens in a cell follow its positives. `FullOccupancyTerm` reads that question per pixel at
+`dec_full`, for injection at the encoder input (`inject_at: input`) where the tokens also give
+the charge term a row at every removed pixel.
+
 `ChamferTerm` asks the where-question of PoLAr-MAE, where the decoder emits one token per
 masked group and the head predicts the group's points as a set, scored by Chamfer distance.
 """
@@ -89,8 +96,10 @@ class OccupancyTerm(Term):
         grow_enc2: bool = False,
     ):
         super().__init__(weight=weight)
-        if candidates not in ("masker", "grown"):
-            raise ValueError(f"candidates must be 'masker' or 'grown', got {candidates!r}")
+        if candidates not in ("masker", "grown", "dense"):
+            raise ValueError(
+                f"candidates must be 'masker', 'grown' or 'dense', got {candidates!r}"
+            )
         if grow_iters < 1:
             raise ValueError(f"grow_iters must be at least 1, got {grow_iters}")
         if grow_enc2 and candidates != "grown":
@@ -98,6 +107,7 @@ class OccupancyTerm(Term):
         self.alpha = float(alpha)
         self.gamma = float(gamma)
         self.grown = candidates == "grown"
+        self.dense = candidates == "dense"
         self.grow_iters = int(grow_iters)
         self.grow_enc2 = bool(grow_enc2)
         self._bott_stride = 0
@@ -163,7 +173,22 @@ class OccupancyTerm(Term):
             )
         if self.grown:
             return
-        if not getattr(masker, "neg_per_pos", None) and not getattr(masker, "max_neg", None):
+        if getattr(masker, "cand_stride", self.READ_STRIDE) != self.READ_STRIDE:
+            raise ValueError(
+                f"term {self.name!r} reads one question per {self.READ_STRIDE}x{self.READ_STRIDE}"
+                f" block and the masker enumerates candidates at stride {masker.cand_stride}; "
+                f"set model.augment.masker.cand_stride: {self.READ_STRIDE}"
+            )
+        capped = getattr(masker, "neg_per_pos", None) or getattr(masker, "max_neg", None)
+        if self.dense:
+            if capped:
+                raise ValueError(
+                    f"term {self.name!r} scores the wiped cells' full grid, and a negatives cap "
+                    "would make each cell's token count follow its positives; unset "
+                    "model.augment.masker.neg_per_pos and max_neg"
+                )
+            return
+        if not capped:
             raise ValueError(
                 f"term {self.name!r} runs on a candidate set that is overwhelmingly empty and "
                 "no negatives cap is set; set model.augment.masker.neg_per_pos or .max_neg, "
@@ -343,6 +368,14 @@ class OccupancyTerm(Term):
 
     def observables(self) -> dict[str, Tensor]:
         return {}
+
+
+class FullOccupancyTerm(OccupancyTerm):
+    """The occupancy question per pixel: injected at `enc0`, read at `dec_full`."""
+
+    READ_TAP: ClassVar[str] = "dec_full"
+    READ_STRIDE: ClassVar[int] = 1
+    INJECT_TAP: ClassVar[str] = "enc0"
 
 
 def _rows_in(rows: Tensor, other: Tensor) -> Tensor:

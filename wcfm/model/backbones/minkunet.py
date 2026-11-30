@@ -61,6 +61,8 @@ class MinkUNetAttention(Backbone):
     concatenate `enc2`. With `inject_enc2` (needs `stage3`) `enc2` is an injection site too, with
     a token per role at its width; `block5` then emits the injected rows at stride 4. Off, the
     backbone holds no `enc2` tokens, so a checkpoint saved without them loads strictly.
+    `token_norm` holds every injection token at norm √width, the scale of a unit-RMS feature, and
+    learns only its direction; it adds no parameter, so checkpoints load either way.
 
     `qk_norm` normalises q and k in every bottleneck attention (`SpatialFeatureAttention2D`).
     `bottleneck_prenorm` builds the bottleneck as a `PreNormBottleneck` (keys `bottleneck.in_proj`,
@@ -132,6 +134,7 @@ class MinkUNetAttention(Backbone):
         qk_norm: bool = False,
         inject_enc2: bool = False,
         bottleneck_prenorm: bool = False,
+        token_norm: bool = False,
     ):
         super().__init__()
         if decoder not in ("unet", "plain", "none"):
@@ -146,6 +149,7 @@ class MinkUNetAttention(Backbone):
             raise ValueError("inject_enc2 needs stage3: without it there is no enc2 skip")
         stem, e1, e2, dec = (int(w) for w in widths)
         self.stage3 = stage3
+        self.token_norm = bool(token_norm)
         if inject_enc2:
             self.INJECT_TAPS = type(self).INJECT_TAPS + ("enc2",)
         taps = type(self).TAPS
@@ -244,7 +248,11 @@ class MinkUNetAttention(Backbone):
         return f"{tap}__{role}"  # ParameterDict keys may not contain "."
 
     def _tokens_at(self, tap: str) -> dict[str, torch.Tensor]:
-        return {role: self.tokens[self._token_key(tap, role)] for role in self.inject_roles}
+        tokens = {role: self.tokens[self._token_key(tap, role)] for role in self.inject_roles}
+        if self.token_norm:
+            scale = self._skip_width[tap] ** 0.5
+            tokens = {r: nn.functional.normalize(t, dim=0) * scale for r, t in tokens.items()}
+        return tokens
 
     def _skip(
         self, skip: Voxels, tap: str, inject: Injection | None

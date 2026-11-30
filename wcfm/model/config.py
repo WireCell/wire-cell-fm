@@ -70,6 +70,10 @@ class MinkUNetConfig:
     # encoder's gradient does not pass through two projections per block. Off rebuilds the
     # stream-norm blocks every existing checkpoint holds.
     bottleneck_prenorm: bool = False
+    # Hold every injection token at norm √width and learn only its direction. Off, a token's norm
+    # is free; a token that marks most rows of a stage can then grow far past the real rows'
+    # scale (see `MinkUNetAttention`).
+    token_norm: bool = False
 
 
 @dataclass
@@ -242,6 +246,9 @@ class ChargeTermConfig:
     weight: float = 0.1
     # Taps the `masked` token is injected at; empty means every stride-1 injection site.
     inject_taps: list[str] = field(default_factory=list)
+    # False: place no token and read the rows a dense occupancy grid provides; needs
+    # `backbone.inject_at: input`, where injecting at the removed pixels is refused.
+    inject: bool = True
 
 
 @dataclass
@@ -282,8 +289,9 @@ class OccupancyTermConfig:
     weight: float = 1.0
     alpha: float = 0.25
     gamma: float = 2.0
-    # `masker`: the masker's enumerated candidates. `grown`: candidates grown from the
-    # bottleneck's coordinates, every `dec_half` row scored against the unmasked image.
+    # `masker`: the masker's enumerated candidates, negatives capped. `dense`: all of them,
+    # uncapped (refuses a cap). `grown`: candidates grown from the bottleneck's coordinates,
+    # every `dec_half` row scored against the unmasked image.
     candidates: str = "masker"
     # Grown mode only: 3x3 dilations at stride 2 after the upsampling stages, counting the last.
     grow_iters: int = 1
@@ -292,6 +300,13 @@ class OccupancyTermConfig:
     # term's `inject_taps` must then leave out `enc2`: the backbone refuses a coordinate
     # requested under two roles.
     grow_enc2: bool = False
+
+
+@dataclass
+class FullOccupancyTermConfig(OccupancyTermConfig):
+    """The occupancy question per pixel: candidates injected at `enc0`, read at `dec_full`."""
+
+    _target_: str = "wcfm.model.terms.FullOccupancyTerm"
 
 
 # ---------------------------------------------------------------------------------- module
@@ -354,6 +369,7 @@ GROUPS: tuple[tuple[str, str, type], ...] = (
     ("model/term", "base_charge", ChargeTermConfig),
     ("model/term", "base_distill", DistillTermConfig),
     ("model/term", "base_occupancy", OccupancyTermConfig),
+    ("model/term", "base_occupancy_full", FullOccupancyTermConfig),
     ("model/term", "base_chamfer", ChamferTermConfig),
     ("model/term", "base_energy", EnergyTermConfig),
 )
