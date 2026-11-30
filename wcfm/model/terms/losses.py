@@ -1,4 +1,5 @@
-"""The loss of each term: DINO per pixel, charge reconstruction, occupancy, and distillation.
+"""The loss of each term: DINO per pixel, charge reconstruction, occupancy, distillation and
+instance contrast.
 
 `PixelDINOLoss` creates its centring buffer eagerly, at construction, from the feature
 dimension the term knows once it has built its head. A buffer created lazily on first use does
@@ -283,3 +284,55 @@ def distill_loss(pred: Tensor, target: Tensor, counts: Tensor) -> Tensor:
     if pred.numel() == 0:
         return pred.sum()
     return two_stage_mean(1.0 - F.cosine_similarity(pred, target, dim=-1), counts)
+
+
+def instance_nce_loss(
+    feats: Tensor,
+    coords: Tensor,
+    labels: Tensor,
+    counts: Tensor,
+    *,
+    samples: int = 256,
+    window: int = 64,
+    temp: float = 0.1,
+) -> tuple[Tensor, int]:
+    """InfoNCE over same-instance and different-instance pixel pairs, per image then over
+    images. Returns the loss and the number of anchors it averaged.
+
+    Per image, `samples` rows are drawn uniformly with replacement and compared by cosine
+    similarity over `temp`. A pair counts when both rows are labelled (`labels > 0`), lie within
+    Chebyshev `window` of each other in `coords`' units and are not the same draw. An anchor needs
+    one positive (same label) and one negative in its window; its loss is
+    `-log(sum_pos e^s / sum_pairs e^s)`. The mean runs over anchors, then over the images that
+    have any. Large instances draw more anchors, in proportion to their pixel count.
+    """
+    device = feats.device
+    counts = counts.to(device=device, dtype=torch.int64)
+    keep = (counts > 0).nonzero(as_tuple=True)[0]
+    if feats.shape[0] == 0 or keep.numel() == 0:
+        return feats.sum() * 0.0, 0
+    starts = torch.cat([counts.new_zeros(1), counts.cumsum(0)[:-1]])[keep]
+    n = counts[keep]
+    r = torch.rand(keep.shape[0], samples, device=device)
+    idx = starts.unsqueeze(1) + (r * n.unsqueeze(1).float()).long().clamp_max_(n.unsqueeze(1) - 1)
+    flat = idx.reshape(-1)
+    f = F.normalize(feats[flat].reshape(keep.shape[0], samples, -1), dim=-1)
+    sim = torch.bmm(f, f.transpose(1, 2)) / temp
+    c = coords[flat].reshape(keep.shape[0], samples, -1).float()
+    cheb = (c.unsqueeze(2) - c.unsqueeze(1)).abs().amax(dim=-1)
+    lab = labels[flat].reshape(keep.shape[0], samples)
+    labelled = lab > 0
+    eye = torch.eye(samples, dtype=torch.bool, device=device)
+    pairable = labelled.unsqueeze(2) & labelled.unsqueeze(1) & (cheb <= window) & ~eye
+    same = lab.unsqueeze(2) == lab.unsqueeze(1)
+    anchor = (pairable & same).any(dim=2) & (pairable & ~same).any(dim=2)
+    n_anchors = int(anchor.sum())
+    if n_anchors == 0:
+        return feats.sum() * 0.0, 0
+    e = torch.exp(sim) * pairable.float()
+    denom = e.sum(dim=2).clamp_min(1e-12)
+    num = (e * same.float()).sum(dim=2).clamp_min(1e-12)
+    per_anchor = torch.log(denom) - torch.log(num)
+    a = anchor.float()
+    per_img = (per_anchor * a).sum(dim=1) / a.sum(dim=1).clamp_min(1.0)
+    return per_img[anchor.any(dim=1)].mean(), n_anchors

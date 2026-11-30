@@ -289,6 +289,20 @@ class OccupancyTermConfig:
     grow_iters: int = 1
 
 
+@dataclass
+class InstanceNceTermConfig:
+    """`labels` is `cc` (connected components, 2-pixel dilation) or `hough` (line segments).
+    `window_px` is in full-resolution pixels whatever `tap` is read."""
+
+    _target_: str = "wcfm.model.terms.InstanceNceTerm"
+    weight: float = 1.0
+    labels: str = "cc"
+    tap: str = "out"
+    window_px: int = 64
+    temp: float = 0.1
+    samples: int = 256
+
+
 # ---------------------------------------------------------------------------------- module
 
 
@@ -351,6 +365,7 @@ GROUPS: tuple[tuple[str, str, type], ...] = (
     ("model/term", "base_occupancy", OccupancyTermConfig),
     ("model/term", "base_chamfer", ChamferTermConfig),
     ("model/term", "base_energy", EnergyTermConfig),
+    ("model/term", "base_instance_nce", InstanceNceTermConfig),
 )
 
 

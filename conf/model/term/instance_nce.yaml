@@ -1,0 +1,3 @@
+# InfoNCE between pixels of one pseudo-instance and pixels of others nearby, at one feature map.
+defaults:
+  - base_instance_nce

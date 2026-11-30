@@ -85,7 +85,7 @@ augment and no teacher, and its two terms run only under it.
 | `model/augment/` | `crop_mask`, `crop_only`, `mask_only`, `mask_region`, `none` |
 | `model/masker/` | `block`, `pixel`, `region` |
 | `model/teacher/` | `ema`, `none` |
-| `model/term/` | `dino`, `charge`, `occupancy`, `distill`; `chamfer`, `energy` under `polarmae` |
+| `model/term/` | `dino`, `charge`, `occupancy`, `distill`, `instance_nce`; `chamfer`, `energy` under `polarmae` |
 | `model/cropper/` | `default` |
 | `model/normalize/` | `log` |
 

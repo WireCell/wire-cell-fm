@@ -427,3 +427,53 @@ def test_grown_occupancy_with_charge_trains_on_the_real_backbone(shared_tmp):
     assert result["steps"] == 3 and result["skipped_nonfinite"] == 0
     for k in used:
         assert not torch.equal(module.backbone.tokens[k].detach().cpu(), before[k].cpu()), k
+
+
+@pytest.mark.parametrize("labels, tap", [("cc", "out"), ("hough", "dec_half")])
+def test_instance_nce_reads_masked_rows_on_the_real_backbone(device, labels, tap):
+    """At `out` every row is a pixel of the source (visible or injected masked), so every row is
+    labelled; at `dec_half` the empty grown candidates are not. The term's loss reaches the
+    backbone through the one backward."""
+    from wcfm.model.augment import RegionMasker
+    from wcfm.model.modules import NoTeacher
+    from wcfm.model.terms import InstanceNceTerm, OccupancyTerm
+
+    from .test_model_ssl import ctx_for
+
+    random.seed(0)
+    torch.manual_seed(0)
+    module = SslModule(
+        backbone=MinkUNetAttention(
+            encoding_range=64,
+            stage3=True,
+            bottleneck_depth=2,
+            bottleneck_prenorm=True,
+            inject_roles=("masked", "candidate"),
+        ),
+        terms={
+            "charge": ChargeTerm(weight=2.0),
+            "occupancy": OccupancyTerm(weight=0.3, candidates="grown", grow_iters=3),
+            "instance_nce": InstanceNceTerm(labels=labels, tap=tap, window_px=128),
+        },
+        augment=Augment(
+            masker=RegionMasker(image_w=W, image_h=H, cell_w=16, cell_h=25, wipe_max=0.5),
+            copies=3,
+        ),
+        teacher=NoTeacher(),
+    ).to(device)
+    lines = [[x, 20] for x in range(60)] + [[30, y] for y in range(60) if y != 20]
+    batch = make_batch((300, 250), width=W, height=H, blob=True).to(device)
+    if labels == "hough":
+        from wcfm.data.voxels import Batch, voxels_from
+
+        coords = torch.tensor(lines + lines, dtype=torch.int32, device=device)
+        offsets = torch.tensor([0, len(lines), 2 * len(lines)])
+        feats = torch.rand(coords.shape[0], 1, device=device) * 100.0 + 1.0
+        batch = Batch(voxels_from(coords, feats, offsets), {})
+    out = module.training_step(batch, ctx_for(module))
+    labelled = out.scalars["nce_labelled"]
+    assert labelled == 1.0 if tap == "out" else 0.0 < labelled < 1.0
+    assert out.scalars["nce_anchors"] > 0 and torch.isfinite(out.loss)
+    out.loss.backward()
+    grads = [p.grad for p in module.backbone.parameters() if p.grad is not None]
+    assert grads and all(torch.isfinite(g).all() for g in grads)
