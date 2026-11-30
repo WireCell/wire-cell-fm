@@ -337,3 +337,25 @@ def test_token_norm_fixes_every_token_at_root_width_and_keeps_its_gradient():
     free = MinkUNetAttention(encoding_range=64, stage3=True, inject_roles=roles, inject_enc2=True)
     assert free._tokens_at("enc2")["candidate"].norm() < 1.0
     assert set(free.state_dict()) == set(m.state_dict())
+
+
+def test_zero_roles_inject_a_fixed_zero_vector_with_no_parameter():
+    """A role in `zero_roles` has no token parameter at any skip, reaches the skip as zeros (also
+    under `token_norm`), and leaves the other roles' tokens learned; an unknown role is refused."""
+    roles = ("masked", "candidate")
+    m = MinkUNetAttention(
+        encoding_range=64,
+        stage3=True,
+        inject_roles=roles,
+        inject_enc2=True,
+        token_norm=True,
+        zero_roles=["candidate"],
+    )
+    assert not any("candidate" in k for k in m.state_dict())
+    for tap in ("enc0", "enc1", "enc2"):
+        tokens = m._tokens_at(tap)
+        assert tokens["candidate"].shape == (m.tap_dim(tap),)
+        assert not tokens["candidate"].any() and not tokens["candidate"].requires_grad
+        assert torch.isclose(tokens["masked"].norm(), torch.tensor(m.tap_dim(tap) ** 0.5))
+    with pytest.raises(ValueError, match="zero_roles"):
+        MinkUNetAttention(encoding_range=64, inject_roles=("masked",), zero_roles=["candidate"])

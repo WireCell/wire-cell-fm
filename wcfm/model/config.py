@@ -74,6 +74,9 @@ class MinkUNetConfig:
     # is free; a token that marks most rows of a stage can then grow far past the real rows'
     # scale (see `MinkUNetAttention`).
     token_norm: bool = False
+    # Roles, among `inject_roles`, whose rows enter as a fixed zero vector: no parameter, so
+    # what those rows carry comes only from the convolutions around them.
+    zero_roles: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -300,6 +303,10 @@ class OccupancyTermConfig:
     # term's `inject_taps` must then leave out `enc2`: the backbone refuses a coordinate
     # requested under two roles.
     grow_enc2: bool = False
+    # Grown mode only: 3x3 dilations at the bottleneck's stride before the first doubling. Each
+    # reaches one bottleneck cell farther into a hole; at 0 the grown set covers about 40% of
+    # what a 16x25 region wipe removes.
+    grow_pre: int = 0
 
 
 @dataclass

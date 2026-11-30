@@ -31,8 +31,11 @@ bottleneck's coordinates, `unique(visible // bottleneck_stride)`: each stage dou
 adds the 3x3 neighbourhood until they reach the read stride, then `grow_iters - 1` more 3x3
 dilations run there. Those are exactly the coordinates a stack of stride-2 kernel-3 generative
 transposed convolutions would emit, computed before the forward because they depend on
-geometry alone. The question is then asked of every row of `dec_half`, visible structure
-included, and a row is positive when its 2x2 block holds any pixel of the unmasked image.
+geometry alone. `grow_pre` first dilates the bottleneck's coordinates that many times at the
+bottleneck's stride, which reaches farther into a hole than dilations at the read stride: each
+one adds a bottleneck cell on every side. The question is then asked of every row of
+`dec_half`, visible structure included, and a row is positive when its 2x2 block holds any
+pixel of the unmasked image.
 `test_model_gpu.py` pins the grown base against the real `bottleneck_attn` coordinates.
 
 With `grow_enc2` the same grown set is also requested at `PARENT_TAP`, where projecting it
@@ -94,6 +97,7 @@ class OccupancyTerm(Term):
         candidates: str = "masker",
         grow_iters: int = 1,
         grow_enc2: bool = False,
+        grow_pre: int = 0,
     ):
         super().__init__(weight=weight)
         if candidates not in ("masker", "grown", "dense"):
@@ -102,6 +106,10 @@ class OccupancyTerm(Term):
             )
         if grow_iters < 1:
             raise ValueError(f"grow_iters must be at least 1, got {grow_iters}")
+        if grow_pre < 0:
+            raise ValueError(f"grow_pre must be non-negative, got {grow_pre}")
+        if grow_pre and candidates != "grown":
+            raise ValueError("grow_pre dilates the grown candidates; set candidates: grown")
         if grow_enc2 and candidates != "grown":
             raise ValueError("grow_enc2 projects the grown candidates; set candidates: grown")
         self.alpha = float(alpha)
@@ -110,6 +118,7 @@ class OccupancyTerm(Term):
         self.dense = candidates == "dense"
         self.grow_iters = int(grow_iters)
         self.grow_enc2 = bool(grow_enc2)
+        self.grow_pre = int(grow_pre)
         self._bott_stride = 0
         self.block: ResidualSparseBlock2D | None = None
         self.head: SparseConv2d | None = None
@@ -246,7 +255,7 @@ class OccupancyTerm(Term):
             if view.mask is None:
                 return None
             coords = grow_candidates(
-                view.voxels, self._bott_stride, self.READ_STRIDE, self.grow_iters
+                view.voxels, self._bott_stride, self.READ_STRIDE, self.grow_iters, self.grow_pre
             )
             groups = [InjectionGroup(self.INJECT_TAP, coords, "candidate", self.READ_STRIDE)]
             if self.grow_enc2:
@@ -396,13 +405,14 @@ _NEIGHBOURS = [(dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
 
 
 def grow_candidates(
-    voxels: Voxels, bott_stride: int, read_stride: int, iters: int
+    voxels: Voxels, bott_stride: int, read_stride: int, iters: int, pre: int = 0
 ) -> list[Tensor]:
     """Per image, the coordinates grown from the bottleneck, in units of `read_stride`.
 
     The bottleneck's coordinates are the visible pixels floor-divided by `bott_stride`. Each
     stage doubles every coordinate and adds its 3x3 neighbourhood, until the grid reaches
-    `read_stride`; then `iters - 1` more 3x3 dilations run there. Coordinates are clamped at 0
+    `read_stride`; then `iters - 1` more 3x3 dilations run there. `pre` 3x3 dilations run at
+    `bott_stride` before the first doubling. Coordinates are clamped at 0
     and not above, and may repeat: `inject_into_skip` deduplicates them against the skip.
     """
     coords = voxels.coordinate_tensor
@@ -412,6 +422,9 @@ def grow_candidates(
     for b in range(len(voxels.offsets) - 1):
         c = coords[int(voxels.offsets[b]) : int(voxels.offsets[b + 1])]
         g = torch.unique(torch.div(c, bott_stride, rounding_mode="floor"), dim=0)
+        for _ in range(pre):
+            g = (g[:, None, :] + off[None, :, :]).reshape(-1, coords.shape[1]).clamp_(min=0)
+            g = torch.unique(g, dim=0)
         for step in range(stages + iters - 1):
             if step:
                 g = torch.unique(g, dim=0)

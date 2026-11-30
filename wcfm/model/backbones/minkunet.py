@@ -63,6 +63,8 @@ class MinkUNetAttention(Backbone):
     backbone holds no `enc2` tokens, so a checkpoint saved without them loads strictly.
     `token_norm` holds every injection token at norm √width, the scale of a unit-RMS feature, and
     learns only its direction; it adds no parameter, so checkpoints load either way.
+    `zero_roles` lists roles whose rows enter as a fixed zero vector, with no token parameter: a
+    row of such a role carries only what the convolutions around it give it.
 
     `qk_norm` normalises q and k in every bottleneck attention (`SpatialFeatureAttention2D`).
     `bottleneck_prenorm` builds the bottleneck as a `PreNormBottleneck` (keys `bottleneck.in_proj`,
@@ -135,6 +137,7 @@ class MinkUNetAttention(Backbone):
         inject_enc2: bool = False,
         bottleneck_prenorm: bool = False,
         token_norm: bool = False,
+        zero_roles: Iterable[str] = (),
     ):
         super().__init__()
         if decoder not in ("unet", "plain", "none"):
@@ -168,6 +171,9 @@ class MinkUNetAttention(Backbone):
         self.TAPS = taps
         self.out_dim = int(out_dim)
         self.inject_roles = tuple(inject_roles)
+        self.zero_roles = tuple(zero_roles)
+        if unknown_zero := sorted(set(self.zero_roles) - set(self.inject_roles)):
+            raise ValueError(f"zero_roles {unknown_zero} are not among inject_roles")
         self.decoder = decoder
         self.inject_at = inject_at
         self.upcast = tuple(upcast) if decoder == "none" else ()
@@ -233,7 +239,7 @@ class MinkUNetAttention(Backbone):
         self._tap_width = tap_width
         self.tokens = nn.ParameterDict()
         for tap in self.INJECT_TAPS:
-            for role in self.inject_roles:
+            for role in (r for r in self.inject_roles if r not in self.zero_roles):
                 token = nn.Parameter(torch.zeros(self._skip_width[tap]))
                 nn.init.trunc_normal_(token, std=0.02)
                 self.tokens[self._token_key(tap, role)] = token
@@ -248,10 +254,15 @@ class MinkUNetAttention(Backbone):
         return f"{tap}__{role}"  # ParameterDict keys may not contain "."
 
     def _tokens_at(self, tap: str) -> dict[str, torch.Tensor]:
-        tokens = {role: self.tokens[self._token_key(tap, role)] for role in self.inject_roles}
+        learned = [r for r in self.inject_roles if r not in self.zero_roles]
+        tokens = {role: self.tokens[self._token_key(tap, role)] for role in learned}
         if self.token_norm:
             scale = self._skip_width[tap] ** 0.5
             tokens = {r: nn.functional.normalize(t, dim=0) * scale for r, t in tokens.items()}
+        if self.zero_roles:
+            ref = next(iter(self.parameters()))
+            zero = ref.new_zeros(self._skip_width[tap])
+            tokens |= {role: zero for role in self.zero_roles}
         return tokens
 
     def _skip(

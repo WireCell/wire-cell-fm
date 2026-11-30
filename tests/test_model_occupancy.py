@@ -316,6 +316,16 @@ def test_growth_from_a_stride8_bottleneck_doubles_twice_then_dilates():
     assert as_pairs(three) == _box(3, 13, 0, 9)  # clamped at 0, not above
 
 
+def test_growth_pre_dilates_at_the_bottleneck_stride_first():
+    """`pre=1` dilates bottleneck cell (2, 1) to x 1..3, y 0..2 before doubling; two
+    doublings with 3x3 then give x 1..15, y 0..11 at stride 2."""
+    vox = _vox([[17, 9]])
+    assert as_pairs(grow_candidates(vox, 8, 2, iters=1, pre=1)[0]) == _box(1, 15, 0, 11)
+    assert as_pairs(grow_candidates(vox, 8, 2, iters=1, pre=0)[0]) == _box(5, 11, 1, 7)
+    with pytest.raises(ValueError, match="grow_pre"):
+        OccupancyTerm(candidates="masker", grow_pre=1)
+
+
 def test_growth_is_per_image_and_an_empty_image_grows_nothing():
     grown = grow_candidates(_vox([[17, 9]], [], [[0, 0]]), 4, 2, iters=1)
     assert [g.shape[0] > 0 for g in grown] == [True, False, True]
