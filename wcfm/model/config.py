@@ -268,6 +268,19 @@ class DistillTermConfig:
 
 
 @dataclass
+class InstanceNceTermConfig:
+    """Pseudo-instances are connected components of the clean image (2-pixel dilation).
+    `window_px` is in full-resolution pixels whatever `tap` is read."""
+
+    _target_: str = "wcfm.model.terms.InstanceNceTerm"
+    weight: float = 1.0
+    tap: str = "out"
+    window_px: int = 64
+    temp: float = 0.1
+    samples: int = 256
+
+
+@dataclass
 class PidTermConfig:
     """Supervised per-pixel PID over the six probe classes; needs `data.return_pixel_truth`."""
 
@@ -389,6 +402,7 @@ GROUPS: tuple[tuple[str, str, type], ...] = (
     ("model/term", "base_chamfer", ChamferTermConfig),
     ("model/term", "base_energy", EnergyTermConfig),
     ("model/term", "base_pid", PidTermConfig),
+    ("model/term", "base_instance_nce", InstanceNceTermConfig),
 )
 
 

@@ -586,3 +586,41 @@ def test_supervised_pid_trains_on_the_real_backbone(shared_tmp):
     assert result["steps"] == 3 and result["skipped_nonfinite"] == 0
     after = module.terms["pid"].head.block.weight.detach()
     assert not torch.equal(after.cpu(), before.cpu())
+
+
+def test_instance_nce_reads_every_row_of_out_on_the_real_backbone(device):
+    """At `out` every row is a pixel of the source (visible, or injected at a masked pixel), so
+    every row is labelled, and the term's loss reaches the backbone through the one backward."""
+    from wcfm.model.augment import RegionMasker
+    from wcfm.model.modules import NoTeacher
+    from wcfm.model.terms import InstanceNceTerm, OccupancyTerm
+
+    from .test_model_ssl import ctx_for
+
+    random.seed(0)
+    torch.manual_seed(0)
+    module = SslModule(
+        backbone=MinkUNetAttention(
+            encoding_range=64,
+            stage3=True,
+            bottleneck_depth=2,
+            bottleneck_prenorm=True,
+            inject_roles=("masked", "candidate"),
+        ),
+        terms={
+            "charge": ChargeTerm(weight=2.0),
+            "occupancy": OccupancyTerm(weight=0.3, candidates="grown", grow_iters=3),
+            "instance_nce": InstanceNceTerm(window_px=128),
+        },
+        augment=Augment(
+            masker=RegionMasker(image_w=W, image_h=H, cell_w=16, cell_h=25, wipe_max=0.5),
+        ),
+        teacher=NoTeacher(),
+    ).to(device)
+    batch = make_batch((300, 250), width=W, height=H, blob=True).to(device)
+    out = module.training_step(batch, ctx_for(module))
+    assert out.scalars["nce_labelled"] == 1.0
+    assert out.scalars["nce_anchors"] > 0 and torch.isfinite(out.loss)
+    out.loss.backward()
+    grads = [p.grad for p in module.backbone.parameters() if p.grad is not None]
+    assert grads and all(torch.isfinite(g).all() for g in grads)
