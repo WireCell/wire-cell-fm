@@ -367,9 +367,13 @@ def test_the_grown_base_is_the_real_bottlenecks_coordinates(device):
 
 def test_enc2_injection_reaches_the_quarter_stage_and_is_reported(device):
     torch.manual_seed(0)
-    m = MinkUNetAttention(
-        encoding_range=64, stage3=True, inject_roles=("masked", "candidate"), inject_enc2=True
-    ).to(device).eval()
+    m = (
+        MinkUNetAttention(
+            encoding_range=64, stage3=True, inject_roles=("masked", "candidate"), inject_enc2=True
+        )
+        .to(device)
+        .eval()
+    )
     xs, removed = scene(device)
     inject = Injection([InjectionGroup(t, [removed], "masked", 1) for t in ("enc0", "enc2")])
     with torch.no_grad():
@@ -382,9 +386,58 @@ def test_enc2_injection_reaches_the_quarter_stage_and_is_reported(device):
     assert as_pairs(removed) <= as_pairs(bundle.out.coordinate_tensor)
 
 
-def test_grown_occupancy_with_charge_trains_on_the_real_backbone(shared_tmp):
-    """Charge at the masked pixels (injected at enc0 and enc2) plus grown occupancy on three
-    region-wiped copies, through the Trainer. Every token a term uses must move."""
+@pytest.mark.parametrize("grow_enc2", [False, True])
+def test_grown_candidates_have_a_quarter_parent_only_with_grow_enc2(device, grow_enc2):
+    """With `grow_enc2` every `dec_half` row's `// 2` is a `dec_quarter` row, so the
+    transposed convolution hands each candidate a parent; without it the grown ring around the
+    hole has none."""
+    from wcfm.model.augment.masking import MaskResult
+    from wcfm.model.augment.views import View
+    from wcfm.model.terms import OccupancyTerm
+
+    torch.manual_seed(0)
+    m = (
+        MinkUNetAttention(
+            encoding_range=64, stage3=True, inject_roles=("masked", "candidate"), inject_enc2=True
+        )
+        .to(device)
+        .eval()
+    )
+    term = OccupancyTerm(candidates="grown", grow_iters=3, grow_enc2=grow_enc2)
+    term.build(m)
+    xs, removed = scene(device)
+    mask = MaskResult(
+        student=xs,
+        keep=torch.ones(0),
+        masked_coords=[removed],
+        masked_feats=[torch.ones(removed.shape[0], 1, device=device)],
+    )
+    view = View(voxels=xs, clean=xs, is_global=True, mask=mask)
+    with torch.no_grad():
+        bundle = m(xs, term.injection_request(view), ("dec_quarter", "dec_half"))
+    half = bundle.taps["dec_half"].coordinate_tensor
+    parents = as_pairs(torch.div(half, 2, rounding_mode="floor"))
+    quarter = as_pairs(bundle.taps["dec_quarter"].coordinate_tensor)
+    placed = {(g.tap, g.stride, g.role) for g in bundle.injected.groups}
+    assert ("enc1", 2, "candidate") in placed
+    assert (("enc2", 4, "candidate") in placed) == grow_enc2
+    assert (parents <= quarter) == grow_enc2
+
+
+@pytest.mark.parametrize(
+    "charge_taps, grow_enc2, used",
+    [
+        (("enc0", "enc2"), False, ("enc0__masked", "enc2__masked", "enc1__candidate")),
+        (("enc0",), True, ("enc0__masked", "enc1__candidate", "enc2__candidate")),
+    ],
+    ids=["masked_enc2", "grow_enc2"],
+)
+def test_grown_occupancy_with_charge_trains_on_the_real_backbone(
+    shared_tmp, charge_taps, grow_enc2, used
+):
+    """Charge at the masked pixels plus grown occupancy on three region-wiped copies, through
+    the Trainer, with the stride-4 skip given either the `masked` token at the removed pixels or
+    the grown candidates' parents. Every token a term uses must move."""
     from lightning_fabric import Fabric
 
     from wcfm.engine.trainer import Trainer
@@ -405,8 +458,10 @@ def test_grown_occupancy_with_charge_trains_on_the_real_backbone(shared_tmp):
             inject_enc2=True,
         ),
         terms={
-            "charge": ChargeTerm(weight=2.0, inject_taps=("enc0", "enc2")),
-            "occupancy": OccupancyTerm(weight=0.3, candidates="grown", grow_iters=3),
+            "charge": ChargeTerm(weight=2.0, inject_taps=charge_taps),
+            "occupancy": OccupancyTerm(
+                weight=0.3, candidates="grown", grow_iters=3, grow_enc2=grow_enc2
+            ),
         },
         augment=Augment(
             masker=RegionMasker(image_w=W, image_h=H, cell_w=16, cell_h=25, wipe_max=0.5),
@@ -414,14 +469,13 @@ def test_grown_occupancy_with_charge_trains_on_the_real_backbone(shared_tmp):
         ),
         teacher=NoTeacher(),
     )
-    used = ("enc0__masked", "enc2__masked", "enc1__candidate")
     before = {k: module.backbone.tokens[k].detach().clone() for k in used}
     trainer = Trainer(
         cfg(shared_tmp, optim__epochs=1, metrics__step_cadence=1, run__precision="32-true"),
         module,
         fabric=Fabric(accelerator="cuda", devices=1, precision="32-true"),
         loader=batch_loader(steps=3, counts=(300, 250), width=W, height=H, blob=True),
-        run_dir=shared_tmp / "gpu_mae_grown",
+        run_dir=shared_tmp / f"gpu_mae_grown_{int(grow_enc2)}",
     )
     result = trainer.fit()
     assert result["steps"] == 3 and result["skipped_nonfinite"] == 0

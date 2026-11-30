@@ -35,6 +35,14 @@ geometry alone. The question is then asked of every row of `dec_half`, visible s
 included, and a row is positive when its 2x2 block holds any pixel of the unmasked image.
 `test_model_gpu.py` pins the grown base against the real `bottleneck_attn` coordinates.
 
+With `grow_enc2` the same grown set is also requested at `PARENT_TAP`, where projecting it
+onto the stride-4 skip places a `candidate` token above every grown row. `dec_quarter` then
+has a row over each of them, so the kernel-2 transposed convolution into `dec_half` hands
+every candidate a parent carrying the bottleneck's context. Where those tokens go depends on
+the visible pixels alone. A `masked` token at `enc2` must not be added: placed at the removed
+pixels, it gives a `dec_half` row a token parent exactly when its block lost a pixel, which
+answers the question. The backbone refuses a coordinate requested under both roles.
+
 `ChamferTerm` asks the where-question of PoLAr-MAE, where the decoder emits one token per
 masked group and the head predicts the group's points as a set, scored by Chamfer distance.
 """
@@ -67,6 +75,8 @@ class OccupancyTerm(Term):
     #: Candidates are injected at the skip of the same stride, so the decoder emits a feature
     #: at each of them by the time `READ_TAP` is produced.
     INJECT_TAP: ClassVar[str] = "enc1"
+    #: With `grow_enc2`, the skip at twice `READ_STRIDE` that the grown set is projected onto.
+    PARENT_TAP: ClassVar[str] = "enc2"
 
     def __init__(
         self,
@@ -76,16 +86,20 @@ class OccupancyTerm(Term):
         gamma: float = 2.0,
         candidates: str = "masker",
         grow_iters: int = 1,
+        grow_enc2: bool = False,
     ):
         super().__init__(weight=weight)
         if candidates not in ("masker", "grown"):
             raise ValueError(f"candidates must be 'masker' or 'grown', got {candidates!r}")
         if grow_iters < 1:
             raise ValueError(f"grow_iters must be at least 1, got {grow_iters}")
+        if grow_enc2 and candidates != "grown":
+            raise ValueError("grow_enc2 projects the grown candidates; set candidates: grown")
         self.alpha = float(alpha)
         self.gamma = float(gamma)
         self.grown = candidates == "grown"
         self.grow_iters = int(grow_iters)
+        self.grow_enc2 = bool(grow_enc2)
         self._bott_stride = 0
         self.block: ResidualSparseBlock2D | None = None
         self.head: SparseConv2d | None = None
@@ -175,6 +189,15 @@ class OccupancyTerm(Term):
                 f"term {self.name!r} grows its own candidates, so the masker's enumeration would "
                 "be computed and ignored; set build_candidates: false"
             )
+        if self.grow_enc2 and (
+            self.PARENT_TAP not in backbone.INJECT_TAPS
+            or backbone.TAP_STRIDE.get(self.PARENT_TAP) != 2 * self.READ_STRIDE
+        ):
+            raise ValueError(
+                f"term {self.name!r} places the grown candidates' parents at "
+                f"{self.PARENT_TAP!r}, and {type(backbone).__name__} injects only at "
+                f"{list(backbone.INJECT_TAPS)}; set model.backbone.inject_enc2: true"
+            )
 
     # ------------------------------------------------------ inside the wrapped forward
 
@@ -200,9 +223,12 @@ class OccupancyTerm(Term):
             coords = grow_candidates(
                 view.voxels, self._bott_stride, self.READ_STRIDE, self.grow_iters
             )
-            return Injection(
-                [InjectionGroup(self.INJECT_TAP, coords, "candidate", self.READ_STRIDE)]
-            )
+            groups = [InjectionGroup(self.INJECT_TAP, coords, "candidate", self.READ_STRIDE)]
+            if self.grow_enc2:
+                groups.append(
+                    InjectionGroup(self.PARENT_TAP, coords, "candidate", self.READ_STRIDE)
+                )
+            return Injection(groups)
         if view.mask is None or view.mask.cand_coords is None:
             return None
         return Injection(
@@ -257,24 +283,21 @@ class OccupancyTerm(Term):
         seg = (head_out.offsets[1:] - head_out.offsets[:-1]).to(torch.int64)
         counts = torch.cat([seg, seg.new_zeros(view.batch_size - seg.shape[0])])
         loss = occupancy_loss(pred, target, counts, alpha=self.alpha, gamma=self.gamma)
-        n_grown = 0
+        placed = {self.INJECT_TAP: 0, self.PARENT_TAP: 0}
         if bundle.injected is not None:
-            n_grown = sum(
-                int(c.shape[0])
-                for g in bundle.injected.groups
-                if g.tap == self.INJECT_TAP and g.role == "candidate"
-                for c in g.coords
-            )
+            for g in bundle.injected.groups:
+                if g.tap in placed and g.role == "candidate":
+                    placed[g.tap] += sum(int(c.shape[0]) for c in g.coords)
         n = target.numel()
-        return TermOutput(
-            loss=loss,
-            scalars={
-                "loss_occ": float(loss.detach()),
-                "occ_candidates": float(n),
-                "occ_positive_rate": float(target.sum().item()) / n if n else 0.0,
-                "occ_grown": float(n_grown),
-            },
-        )
+        scalars = {
+            "loss_occ": float(loss.detach()),
+            "occ_candidates": float(n),
+            "occ_positive_rate": float(target.sum().item()) / n if n else 0.0,
+            "occ_grown": float(placed[self.INJECT_TAP]),
+        }
+        if self.grow_enc2:
+            scalars["occ_grown_enc2"] = float(placed[self.PARENT_TAP])
+        return TermOutput(loss=loss, scalars=scalars)
 
     def _intersect_with_placed(
         self, bundle: FeatureBundle, coords: list[Tensor], targets: list[Tensor]

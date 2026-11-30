@@ -345,6 +345,86 @@ def test_an_unknown_candidate_source_is_refused():
         OccupancyTerm(candidates="dense")
 
 
+# -------------------------------------------------------------- grown parents at enc2
+
+
+class QuarterBackbone(LinearBackbone):
+    """The taps and strides `OccupancyTerm` reads on a stage-3 U-Net with `inject_enc2`. Only
+    built and validated against, never run."""
+
+    TAPS = ("enc0", "enc1", "enc2", "dec_half")
+    TAP_STRIDE = {"enc0": 1, "enc1": 2, "enc2": 4, "dec_half": 2, "bottleneck_attn": 8}
+    INJECT_TAPS = ("enc0", "enc1", "enc2")
+
+    def tap_dim(self, tap: str) -> int:
+        return 8
+
+
+def _grown_term(grow_enc2=True, inject_taps=None) -> OccupancyTerm:
+    bb = QuarterBackbone(inject_roles=("masked", "candidate"))
+    if inject_taps is not None:
+        bb.INJECT_TAPS = inject_taps
+    term = OccupancyTerm(candidates="grown", grow_iters=3, grow_enc2=grow_enc2)
+    term.build(bb)
+    masker = region_masker(image_w=64, image_h=48, cell_w=8, cell_h=8, build_candidates=False)
+    term.validate(bb, Augment(masker=masker), has_teacher=False)
+    return term
+
+
+def _view(visible, removed):
+    """A view whose student sees `visible` and whose masker removed `removed`."""
+    from wcfm.model.augment.masking import MaskResult
+    from wcfm.model.augment.views import View
+
+    clean = _vox(*[torch.cat([v, r]) for v, r in zip(visible, removed, strict=True)])
+    student = _vox(*visible)
+    feats = [torch.ones(r.shape[0], 1) for r in removed]
+    mask = MaskResult(
+        student=student,
+        keep=torch.ones(0, dtype=torch.bool),
+        masked_coords=removed,
+        masked_feats=feats,
+    )
+    return View(voxels=student, clean=clean, is_global=True, mask=mask)
+
+
+def test_grow_enc2_asks_for_the_grown_set_at_enc1_and_enc2():
+    visible = [torch.tensor([[17, 9], [40, 30]]), torch.tensor([[3, 3]])]
+    removed = [torch.tensor([[18, 9]]), torch.tensor([[4, 4]])]
+    on = _grown_term().injection_request(_view(visible, removed))
+    assert [(g.tap, g.role, g.stride) for g in on.groups] == [
+        ("enc1", "candidate", 2),
+        ("enc2", "candidate", 2),
+    ]
+    assert all(
+        torch.equal(a, b) for a, b in zip(on.groups[0].coords, on.groups[1].coords, strict=True)
+    )
+    off = _grown_term(grow_enc2=False).injection_request(_view(visible, removed))
+    assert [g.tap for g in off.groups] == ["enc1"]
+
+
+def test_grow_enc2_tokens_do_not_depend_on_what_was_removed():
+    """The tokens at `enc2` sit above `dec_half` rows; if their placement followed the removed
+    pixels, a row with a token parent would be a row that lost a pixel. The same visible pixels
+    with two different removed sets must give the same request."""
+    term = _grown_term()
+    visible = [torch.tensor([[17, 9], [40, 30]]), torch.tensor([[3, 3]])]
+    a = term.injection_request(_view(visible, [torch.tensor([[18, 9]]), torch.tensor([[4, 4]])]))
+    b = term.injection_request(
+        _view(visible, [torch.tensor([[60, 40], [61, 40]]), torch.tensor([[0, 0]])])
+    )
+    assert len(a.groups) == len(b.groups) == 2
+    for ga, gb in zip(a.groups, b.groups, strict=True):
+        assert all(torch.equal(x, y) for x, y in zip(ga.coords, gb.coords, strict=True))
+
+
+def test_grow_enc2_is_refused_without_grown_candidates_or_an_enc2_site():
+    with pytest.raises(ValueError, match="set candidates: grown"):
+        OccupancyTerm(grow_enc2=True)
+    with pytest.raises(ValueError, match="inject_enc2: true"):
+        _grown_term(inject_taps=("enc0", "enc1"))
+
+
 # ------------------------------------------------------------------ copies and charge sites
 
 

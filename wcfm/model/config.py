@@ -287,6 +287,11 @@ class OccupancyTermConfig:
     candidates: str = "masker"
     # Grown mode only: 3x3 dilations at stride 2 after the upsampling stages, counting the last.
     grow_iters: int = 1
+    # Grown mode only: also place a `candidate` token at `enc2` above every grown candidate,
+    # so each one has a parent in `dec_quarter`. Needs `backbone.inject_enc2`, and the charge
+    # term's `inject_taps` must then leave out `enc2`: the backbone refuses a coordinate
+    # requested under two roles.
+    grow_enc2: bool = False
 
 
 # ---------------------------------------------------------------------------------- module
