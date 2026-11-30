@@ -50,7 +50,7 @@ def load_module(path: Path | str, map_location: Any = "cpu"):
     Returns `(module, checkpoint)`, so the caller keeps the epoch, step and cfg that came with
     it rather than re-reading the file to get them.
     """
-    from hydra.utils import instantiate
+    from hydra.utils import get_class, instantiate
 
     from wcfm.engine.checkpoint import load_checkpoint
 
@@ -61,6 +61,11 @@ def load_module(path: Path | str, map_location: Any = "cpu"):
             f"{path} carries no `cfg.model`, so the architecture that produced its weights is "
             "unknown and cannot be rebuilt. Every checkpoint `wcfm train` writes carries one."
         )
+    # Optional hook on the target class: it rewrites an older checkpoint's cfg into one the
+    # current code accepts (`SslModule.upgrade_cfg` drops retired options).
+    upgrade = getattr(get_class(cfg_model["_target_"]), "upgrade_cfg", None)
+    if upgrade is not None:
+        cfg_model = upgrade(cfg_model)
     module = instantiate(cfg_model)
     try:
         module.load_state_dict(ckpt.model, strict=True)

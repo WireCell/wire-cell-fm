@@ -693,3 +693,14 @@ def test_the_multi_view_forward_survives_fabrics_mixed_precision_cast(tmp_path):
         f"(grad enabled, autocast, dtype) seen inside the backbone: {sorted(seen, key=str)}; "
         "the student and the teacher must both autocast to bfloat16"
     )
+
+
+def test_upgrade_cfg_drops_a_retired_option_only_at_its_neutral_value():
+    """A checkpoint written while `backbone.grn` existed names it in `cfg.model`; off, the
+    network is the one the code still builds and the key is dropped; on, it is refused."""
+    old = {"_target_": "wcfm.model.modules.SslModule", "backbone": {"widths": [8], "grn": False}}
+    assert SslModule.upgrade_cfg(old)["backbone"] == {"widths": [8]}
+    assert old["backbone"]["grn"] is False, "the checkpoint's own cfg must not be edited"
+    assert SslModule.upgrade_cfg({"backbone": {"widths": [8]}}) == {"backbone": {"widths": [8]}}
+    with pytest.raises(ValueError, match="grn=True"):
+        SslModule.upgrade_cfg({"backbone": {"grn": True}})

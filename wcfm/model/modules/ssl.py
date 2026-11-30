@@ -142,6 +142,32 @@ class ViewRequest(NamedTuple):
 class SslModule(nn.Module):
     """Backbone + optional EMA teacher + augment stage + a `ModuleDict` of terms."""
 
+    #: Backbone options removed from the code, each with the value at which the network it built
+    #: is the one the code still builds. A checkpoint's `cfg.model` written while one existed
+    #: still names it, and `load_module` fails on the unknown keyword unless `upgrade_cfg` drops
+    #: it first. `test_upgrade_cfg_drops_a_retired_option_only_at_its_neutral_value` pins this.
+    RETIRED_BACKBONE_OPTIONS: dict[str, Any] = {"grn": False}
+
+    @classmethod
+    def upgrade_cfg(cls, cfg: Mapping[str, Any]) -> dict[str, Any]:
+        """A checkpoint's `cfg.model` rebuilt for the current code: retired backbone options at
+        their neutral value are dropped; at any other value the checkpoint's weights hold a
+        network this code cannot build, and it is refused."""
+        cfg = dict(cfg)
+        backbone = dict(cfg.get("backbone") or {})
+        for key, neutral in cls.RETIRED_BACKBONE_OPTIONS.items():
+            if key not in backbone:
+                continue
+            if backbone[key] != neutral:
+                raise ValueError(
+                    f"the checkpoint's backbone was built with {key}={backbone[key]!r}, an option "
+                    f"this code no longer has; only {key}={neutral!r} loads"
+                )
+            del backbone[key]
+        if backbone:
+            cfg["backbone"] = backbone
+        return cfg
+
     def __init__(
         self,
         *,
