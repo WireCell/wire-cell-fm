@@ -58,6 +58,11 @@ wp_cache_gpfs="${cache_dir}/warpconvnet"
 wp_cache="${_CONDOR_SCRATCH_DIR}/warpconvnet"
 mkdir -p "$wp_cache_gpfs" "${cache_dir}/data"
 cp -r "$wp_cache_gpfs" "$wp_cache" 2>/dev/null || mkdir -p "$wp_cache"
+# A kernel override is cached as if it had won the benchmark; see trainjob.sh.
+wp_cache_share=1
+for v in "${!WARPCONVNET_@}"; do
+  [[ $v == *_ALGO_MODE ]] && wp_cache_share=0
+done
 export WARPCONVNET_USE_FP16_ACCUM=false
 export WARPCONVNET_BENCHMARK_CACHE_DIR="$wp_cache"
 export PYTHONUNBUFFERED=1
@@ -105,7 +110,7 @@ echo "Syncing ${scratch_out} -> ${outdir}"
 mkdir -p "$outdir"
 # A `.tmp` block is half-written: a killed extract never got to delete it.
 rsync -a --exclude="*.tmp" "${scratch_out}/" "${outdir}/" || { echo "FAILED: rsync"; rc=5; }
-rsync -a "${wp_cache}/" "${wp_cache_gpfs}/" || true
+[ "$wp_cache_share" = 1 ] && rsync -a "${wp_cache}/" "${wp_cache_gpfs}/" || true
 
 if [ "$rc" -ne 0 ]; then
   echo "Extraction FAILED rc=${rc}"
