@@ -1,0 +1,4 @@
+# Supervised per-pixel PID: a linear head on `out`, class-balanced cross-entropy against
+# `pixel_labels` 1-6. Needs data.return_pixel_truth=true.
+defaults:
+  - base_pid

@@ -70,6 +70,13 @@ class MinkUNetConfig:
     # encoder's gradient does not pass through two projections per block. Off rebuilds the
     # stream-norm blocks every existing checkpoint holds.
     bottleneck_prenorm: bool = False
+    # Hold every injection token at norm √width and learn only its direction. Off, a token's norm
+    # is free; a token that marks most rows of a stage can then grow far past the real rows'
+    # scale (see `MinkUNetAttention`).
+    token_norm: bool = False
+    # Roles, among `inject_roles`, whose rows enter as a fixed zero vector: no parameter, so
+    # what those rows carry comes only from the convolutions around them.
+    zero_roles: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -242,6 +249,9 @@ class ChargeTermConfig:
     weight: float = 0.1
     # Taps the `masked` token is injected at; empty means every stride-1 injection site.
     inject_taps: list[str] = field(default_factory=list)
+    # False: place no token and read the rows a dense occupancy grid provides; needs
+    # `backbone.inject_at: input`, where injecting at the removed pixels is refused.
+    inject: bool = True
 
 
 @dataclass
@@ -255,6 +265,28 @@ class DistillTermConfig:
     weight: float = 1.0
     checkpoint: str = MISSING
     source: str = "student"
+
+
+@dataclass
+class InstanceNceTermConfig:
+    """Pseudo-instances are connected components of the clean image (2-pixel dilation).
+    `window_px` is in full-resolution pixels whatever `tap` is read."""
+
+    _target_: str = "wcfm.model.terms.InstanceNceTerm"
+    weight: float = 1.0
+    tap: str = "out"
+    window_px: int = 64
+    temp: float = 0.1
+    samples: int = 256
+
+
+@dataclass
+class PidTermConfig:
+    """Supervised per-pixel PID over the six probe classes; needs `data.return_pixel_truth`."""
+
+    _target_: str = "wcfm.model.terms.PidTerm"
+    weight: float = 1.0
+    n_classes: int = 6
 
 
 @dataclass
@@ -282,11 +314,28 @@ class OccupancyTermConfig:
     weight: float = 1.0
     alpha: float = 0.25
     gamma: float = 2.0
-    # `masker`: the masker's enumerated candidates. `grown`: candidates grown from the
-    # bottleneck's coordinates, every `dec_half` row scored against the unmasked image.
+    # `masker`: the masker's enumerated candidates, negatives capped. `dense`: all of them,
+    # uncapped (refuses a cap). `grown`: candidates grown from the bottleneck's coordinates,
+    # every `dec_half` row scored against the unmasked image.
     candidates: str = "masker"
     # Grown mode only: 3x3 dilations at stride 2 after the upsampling stages, counting the last.
     grow_iters: int = 1
+    # Grown mode only: also place a `candidate` token at `enc2` above every grown candidate,
+    # so each one has a parent in `dec_quarter`. Needs `backbone.inject_enc2`, and the charge
+    # term's `inject_taps` must then leave out `enc2`: the backbone refuses a coordinate
+    # requested under two roles.
+    grow_enc2: bool = False
+    # Grown mode only: 3x3 dilations at the bottleneck's stride before the first doubling. Each
+    # reaches one bottleneck cell farther into a hole; at 0 the grown set covers about 40% of
+    # what a 16x25 region wipe removes.
+    grow_pre: int = 0
+
+
+@dataclass
+class FullOccupancyTermConfig(OccupancyTermConfig):
+    """The occupancy question per pixel: candidates injected at `enc0`, read at `dec_full`."""
+
+    _target_: str = "wcfm.model.terms.FullOccupancyTerm"
 
 
 # ---------------------------------------------------------------------------------- module
@@ -349,8 +398,11 @@ GROUPS: tuple[tuple[str, str, type], ...] = (
     ("model/term", "base_charge", ChargeTermConfig),
     ("model/term", "base_distill", DistillTermConfig),
     ("model/term", "base_occupancy", OccupancyTermConfig),
+    ("model/term", "base_occupancy_full", FullOccupancyTermConfig),
     ("model/term", "base_chamfer", ChamferTermConfig),
     ("model/term", "base_energy", EnergyTermConfig),
+    ("model/term", "base_pid", PidTermConfig),
+    ("model/term", "base_instance_nce", InstanceNceTermConfig),
 )
 
 

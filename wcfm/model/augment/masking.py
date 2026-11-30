@@ -342,7 +342,8 @@ class RegionMasker(Masker):
 
     The grid is defined on the canvas rather than on the data, which is why it takes `image_w`
     and `image_h` and why it cannot run on a crop. Cells need not tile the canvas: the last
-    column and row are partial. With `build_candidates` they must tile, and be even.
+    column and row are partial, and a partial cell's candidates stop at the canvas edge. With
+    `build_candidates` a cell must divide by `cand_stride`.
     """
 
     requires_full_canvas: ClassVar[bool] = True
@@ -364,13 +365,6 @@ class RegionMasker(Masker):
     ):
         if flavor not in ("wipe", "randomize"):
             raise ValueError(f"unknown flavor {flavor!r}; expected 'wipe' or 'randomize'")
-        # A partial edge cell densifies to a different candidate count than an interior one
-        # and silently skews the positive rate.
-        if build_candidates and (image_w % cell_w or image_h % cell_h):
-            raise ValueError(
-                f"cell {cell_w}x{cell_h} does not tile a {image_w}x{image_h} canvas evenly, "
-                "which build_candidates needs"
-            )
         # An odd cell puts a wiped cell's coarse footprint half a cell out of step with the
         # grid, so a candidate can land on a coarse cell that still holds surviving charge.
         if build_candidates and (cell_w % cand_stride or cell_h % cand_stride):
@@ -413,7 +407,9 @@ class RegionMasker(Masker):
         cand_x = (base_x[:, None] + ox[None, :]).reshape(-1)
         cand_y = (base_y[:, None] + oy[None, :]).reshape(-1)
         cand_b = cb[:, None].expand(-1, ox.shape[0]).reshape(-1)
-        return torch.stack([cand_x, cand_y], dim=1).to(coord_dtype), cand_b
+        inside = (cand_x < self.image_w) & (cand_y < self.image_h)
+        cand = torch.stack([cand_x[inside], cand_y[inside]], dim=1).to(coord_dtype)
+        return cand, cand_b[inside]
 
     def _select(self, voxels: Voxels, batch_idx: Tensor) -> tuple[Tensor, tuple]:
         B = len(voxels.offsets) - 1

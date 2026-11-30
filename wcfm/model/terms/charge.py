@@ -12,6 +12,13 @@ The gather is `on_miss="raise"`: every masked coordinate is injected at the full
 skip and the decoder's output geometry is that skip's, so a miss is a bug in the backbone
 rather than a condition to absorb.
 
+With `inject=False` the term places no token. Under `inject_at: input` a `masked` token at the
+removed pixels tells the encoder exactly where charge was, which answers any occupancy question
+asked in the same model (`SslModule` refuses the pair). There the rows come from an occupancy
+term's dense grid over the wiped cells (`candidates: dense`), which covers every removed pixel
+of a fully wiped cell. The gather is then `on_miss="drop"`: a removed pixel left
+in a partly released cell has no row, and the count is reported as `charge_missed`.
+
 A charge head and a DINO term have never trained together, so this combination has no
 reference loss curve to be judged against and is gated on probe numbers instead.
 
@@ -40,8 +47,11 @@ from .losses import charge_loss
 class ChargeTerm(Term):
     requires_masking: ClassVar[bool] = True
 
-    def __init__(self, *, weight: float = 0.1, inject_taps: Iterable[str] = ()):
+    def __init__(
+        self, *, weight: float = 0.1, inject_taps: Iterable[str] = (), inject: bool = True
+    ):
         super().__init__(weight=weight)
+        self.inject = bool(inject)
         self.head: SparseConv2d | None = None
         self._requested_taps = tuple(inject_taps)
         self._inject_taps: tuple[str, ...] = ()
@@ -56,13 +66,13 @@ class ChargeTerm(Term):
         # cell the masker wiped, every projected coordinate is also a candidate, so the
         # backbone refuses the step for a coordinate carrying two roles. `inject_taps` may add
         # a coarser site no candidate is enumerated at, such as `enc2` under `stage3`.
-        self._inject_taps = self._requested_taps or tuple(
+        self._inject_taps = () if not self.inject else self._requested_taps or tuple(
             t for t in backbone.INJECT_TAPS if backbone.TAP_STRIDE.get(t, 1) == 1
         )
 
     @property
     def inject_roles(self) -> tuple[str, ...]:
-        return ("masked",)
+        return ("masked",) if self.inject else ()
 
     def validate(self, backbone: Backbone, augment: Augment, has_teacher: bool) -> None:
         if augment.masker is None:
@@ -70,6 +80,16 @@ class ChargeTerm(Term):
                 f"term {self.name!r} regresses the charge masking removed and no masker is "
                 "configured; select an augment with a masker, or remove the term"
             )
+        at_input = getattr(backbone, "inject_at", "skips") == "input"
+        if not self.inject:
+            if not at_input:
+                raise ValueError(
+                    f"term {self.name!r} places no token, so the removed pixels have rows only "
+                    "if a dense candidate grid enters at the input; set "
+                    "model.backbone.inject_at: input with an occupancy term on "
+                    "candidates: dense, or inject: true"
+                )
+            return
         unknown = sorted(set(self._inject_taps) - set(backbone.INJECT_TAPS))
         if unknown:
             raise ValueError(
@@ -94,7 +114,7 @@ class ChargeTerm(Term):
         return self.head(bundle.out)
 
     def injection_request(self, view: View) -> Injection | None:
-        if view.mask is None:
+        if view.mask is None or not self.inject:
             return None
         return Injection(
             [
@@ -120,9 +140,12 @@ class ChargeTerm(Term):
                 f"charge target has {feats[0].shape[-1]} channels; the charge term regresses "
                 "the single charge channel"
             )
-        pred, target, counts, _ = gather_at_coords(
-            head_out, view.mask.masked_coords, feats, on_miss="raise"
+        pred, target, counts, n_missed = gather_at_coords(
+            head_out, view.mask.masked_coords, feats, on_miss="raise" if self.inject else "drop"
         )
         loss = charge_loss(pred, target, counts)
         self._last_pred = pred.detach()
-        return TermOutput(loss=loss, scalars={"loss_charge": float(loss.detach())})
+        scalars = {"loss_charge": float(loss.detach())}
+        if not self.inject:
+            scalars["charge_missed"] = float(n_missed)
+        return TermOutput(loss=loss, scalars=scalars)

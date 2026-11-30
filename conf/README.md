@@ -39,7 +39,7 @@ merger plus a `_target_` to `__init__` caller.
 
 | Group | Default | Other options | What it is |
 |---|---|---|---|
-| `model/` | `mae` | `dino`, `hybrid`, `kd`, `polarmae` | the training objective |
+| `model/` | `mae` | `dino`, `hybrid`, `kd`, `polarmae`, `supervised` | the training objective |
 | `data/` | `fdhd_2M_mixed_200k` | `fdhd_2M_mixed_sharded`, `fdhd_smeared_200k_mixed_michelfix_sharded`, `fdhd_smeared_200k_mixed_michelfix_packed`, `prod_jay_100k` | which production, and how to read it |
 | `optim/` | `adamw_cosine` | — | the optimizer and its schedules |
 | `run/` | `default` | — | name, seed, precision, resume, checkpoint cadence |
@@ -85,7 +85,7 @@ augment and no teacher, and its two terms run only under it.
 | `model/augment/` | `crop_mask`, `crop_only`, `mask_only`, `mask_region`, `none` |
 | `model/masker/` | `block`, `pixel`, `region` |
 | `model/teacher/` | `ema`, `none` |
-| `model/term/` | `dino`, `charge`, `occupancy`, `distill`; `chamfer`, `energy` under `polarmae` |
+| `model/term/` | `dino`, `charge`, `occupancy`, `distill`, `instance_nce`, `pid`; `chamfer`, `energy` under `polarmae` |
 | `model/cropper/` | `default` |
 | `model/normalize/` | `log` |
 

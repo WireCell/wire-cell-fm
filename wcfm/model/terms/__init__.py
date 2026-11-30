@@ -9,15 +9,18 @@ from .distill import DistillTerm
 from .energy import EnergyTerm
 from .gather import gather_at_coords, match_and_gather
 from .heads import DINOProjectionHead
+from .instance_nce import InstanceNceTerm
 from .losses import (
     DinoLossOutput,
     PixelDINOLoss,
     charge_loss,
     distill_loss,
+    instance_nce_loss,
     occupancy_loss,
     two_stage_mean,
 )
-from .occupancy import OccupancyTerm
+from .occupancy import FullOccupancyTerm, OccupancyTerm
+from .pid import PidTerm, balanced_cross_entropy
 
 __all__ = [
     "ChamferTerm",
@@ -28,14 +31,19 @@ __all__ = [
     "DistillTerm",
     "EnergyTerm",
     "GroupTerm",
+    "InstanceNceTerm",
     "OccupancyTerm",
+    "FullOccupancyTerm",
+    "PidTerm",
     "PixelDINOLoss",
     "Term",
     "TermBase",
     "TermOutput",
+    "balanced_cross_entropy",
     "charge_loss",
     "distill_loss",
     "gather_at_coords",
+    "instance_nce_loss",
     "occupancy_loss",
     "match_and_gather",
     "two_stage_mean",

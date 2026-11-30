@@ -37,13 +37,14 @@ def test_the_model_schema_plugin_is_discoverable():
 
 
 def test_the_shipped_presets():
-    assert PRESETS == ["dino", "hybrid", "kd", "mae", "polarmae"], (
+    assert PRESETS == ["dino", "hybrid", "kd", "mae", "polarmae", "supervised"], (
         "`mae` (charge + occupancy, no teacher) arrived with the occupancy term in Stage 4. "
         "`dino_recon` (dino + charge) was dropped on 2026-09-10: it matched no archived run "
         "and nothing had trained it. Adding a charge term to any preset is still one "
         "override -- see test_a_charge_term_can_be_added_to_a_teacher_preset_and_removed_again. "
         "`kd` (distill alone, no augment, no teacher) arrived with the distill term. "
-        "`polarmae` (chamfer + energy on the pointmae module) arrived with the PoLAr-MAE port."
+        "`polarmae` (chamfer + energy on the pointmae module) arrived with the PoLAr-MAE port. "
+        "`supervised` (pid alone, no augment, no teacher) arrived with the pid term."
     )
 
 

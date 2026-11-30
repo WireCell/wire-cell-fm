@@ -57,7 +57,7 @@ Consequences to hold in mind when changing either side:
 
 ## Objectives and their presets
 
-Five objectives are nominal. Each has a final recipe in `conf/experiment/`, and a new run starts
+Six objectives are nominal. Each has a final recipe in `conf/experiment/`, and a new run starts
 from one of these, not from a `model=` preset alone:
 
 - `polarmae`, PoLAr-MAE trained on its own: a point-cloud MAE on `pointmae` (chamfer and energy
@@ -81,6 +81,14 @@ from one of these, not from a `model=` preset alone:
   gradient grows from step ~50k and the representation degrades after epoch 9. Score it at
   `out`, at `dec_half` and at both
   (`wcfm eval submit ... --taps=dec_half --upcast --probe-taps=out,dec_half,out+dec_half`).
+
+- `supervised`, the reference the SSL objectives are measured against: per-pixel PID
+  (`model/term=pid`, a linear head on `out`, class-balanced cross-entropy over the six probe
+  classes) with no masker and no teacher, `pid_supervised`. It has the backbone of the
+  Direction A MAE (`masked` and `candidate` tokens built at the input and never injected),
+  so that MAE's checkpoints load into it through `model.init_from`. It trains on the Michel-fix
+  production with `data.skip_shards: 10` (see Data), because only that production has
+  per-pixel truth.
 
 `mae` (charge plus occupancy over the masker's enumerated candidates) stays `config.yaml`'s
 default and is not nominal.
@@ -113,6 +121,9 @@ Compose a preset against its run's `config.yaml` before editing it; only `data.c
   drops short final batches, so the events it yields depend on the batch: pass
   `wcfm eval submit ... --batch-size=8`, which reads exactly the set's events. At 16 the pass
   misses 16 of them and every extract fails with "the eval set was built from different events".
+- The eval set's events are shards 0-9 of the eval production, as a set. A run that trains on
+  that production (only `pid_supervised` needs to, for its per-pixel truth) sets
+  `data.skip_shards: 10`: the remaining 189,740 events hold none of them.
 - The previous set, built from Jay's 200k production, is retired as
   `wcfm_hybrid_ddp6_eb600/features/eval_set_retired_prod_jay_n10000-3dee7078a2ba`. Its labels
   predate the Michel fix, so its probe tables are not comparable with the new set's.

@@ -38,6 +38,7 @@ from typing import Any, NamedTuple
 import torch
 from torch import Tensor, nn
 from warpconvnet.geometry.types.voxels import Voxels
+from warpconvnet.nn.modules.sparse_conv import SparseConv2d
 
 from wcfm.data.voxels import Batch
 from wcfm.engine.protocol import StepContext, StepOutput
@@ -231,6 +232,17 @@ class SslModule(nn.Module):
             check = getattr(term, "validate_normalize", None)
             if check is not None:
                 check(self.normalize)
+        if getattr(self.backbone, "inject_at", "skips") == "input":
+            asks = [n for n, t in self.terms.items() if "candidate" in t.inject_roles]
+            shows = [n for n, t in self.terms.items() if "masked" in t.inject_roles]
+            if asks and shows:
+                # Tokens at the input reach every layer, so a `masked` token at the removed
+                # pixels tells the occupancy head where charge was.
+                raise ValueError(
+                    f"terms {shows} inject at the removed pixels and terms {asks} ask where "
+                    "charge was, with model.backbone.inject_at: input; give the charge term "
+                    "inject: false and let a dense occupancy grid provide the rows"
+                )
         if (
             masker is not None
             and masker.requires_full_canvas
@@ -242,31 +254,6 @@ class SslModule(nn.Module):
                 f"{type(masker).__name__} masks on a grid over the full canvas and cannot run "
                 "on a crop; select model/augment=mask_only, or a pixel or block masker"
             )
-        self._validate_occupancy_grid(masker)
-
-    def _validate_occupancy_grid(self, masker: Any) -> None:
-        """The masker's cell must tile the resolution the occupancy question is asked at.
-
-        A cell that does not divide the read stride puts part of a wiped cell in a
-        half-resolution voxel the rest of which survived: the candidate at that voxel is
-        labelled from the removed set, but the feature it reads was never fully removed, so the
-        label and the input disagree on a rim of every cell. Nothing in the loss shows it --
-        the run trains on slightly wrong targets.
-        """
-        for name, term in self.terms.items():
-            stride = getattr(term, "READ_STRIDE", None)
-            # Grown candidates are labelled from the unmasked image, not from the removed set.
-            if stride is None or masker is None or getattr(term, "grown", False):
-                continue
-            for axis in ("cell_w", "cell_h"):
-                cell = getattr(masker, axis, None)
-                if cell is not None and int(cell) % int(stride):
-                    raise ValueError(
-                        f"term {name!r} reads occupancy at stride {stride} and the masker's "
-                        f"{axis} is {cell}, which it does not divide; every cell would carry "
-                        f"a mislabelled rim. Set model.augment.masker.{axis} to a multiple "
-                        f"of {stride}"
-                    )
 
     # ---------------------------------------------------------------- the reduced unit
 
@@ -362,7 +349,12 @@ class SslModule(nn.Module):
         # Asked for by the engine only on a step where a collector declaring `needs =
         # {"term_grads"}` fires -- `needs` is a class attribute, so every rank agrees on which
         # steps those are, which is what makes the all-reduce at the end safe.
-        want_grads = bool(ctx.extra.get("collect_term_gradients"))
+        # Never with warpconvnet sparse convolutions: their backward frees its kernel map, so
+        # after a per-term `autograd.grad` the real backward gets no gradient through them.
+        # The step's `term_grads` is then absent and the engine skips `TermGrad`.
+        want_grads = bool(ctx.extra.get("collect_term_gradients")) and not _sparse_conv_in(
+            self.backbone
+        )
         shared_params = [p for p in self.backbone.parameters() if p.requires_grad]
 
         # ONE forward over every scored view: one arming, one backward. `forward`'s docstring
@@ -465,6 +457,12 @@ class SslModule(nn.Module):
         terms compete over. A term's own head is not contested, so a cosine involving it would
         measure nothing.
         """
+        if _sparse_conv_in(self.backbone):
+            raise ValueError(
+                f"{type(self.backbone).__name__} has warpconvnet sparse convolutions, whose "
+                "backward frees its kernel map: every gradient after the first over one forward "
+                "is silently None through them, so these per-term vectors would be wrong"
+            )
         params = list(self.backbone.parameters()) if params is None else list(params)
         ctx = _inference_context(self, step, batch.voxels.coordinate_tensor.device)
 
@@ -629,6 +627,11 @@ class SslModule(nn.Module):
             epochs=1,
             steps_per_epoch=total,
         )
+
+
+def _sparse_conv_in(module: nn.Module) -> bool:
+    """Whether `module` runs a warpconvnet `SparseConv2d`, so allows one backward per forward."""
+    return any(isinstance(m, SparseConv2d) for m in module.modules())
 
 
 def _per_clean_view(plan: ViewPlan, encode) -> list:

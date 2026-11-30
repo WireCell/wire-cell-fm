@@ -509,6 +509,8 @@ def test_no_terms_is_refused():
         ("PointMaeModuleConfig", "wcfm.model.modules:PointMaeModule"),
         ("DistillTermConfig", "wcfm.model.terms:DistillTerm"),
         ("DinoTermConfig", "wcfm.model.terms:DinoTerm"),
+        ("InstanceNceTermConfig", "wcfm.model.terms:InstanceNceTerm"),
+        ("PidTermConfig", "wcfm.model.terms:PidTerm"),
     ],
 )
 def test_schema_defaults_equal_constructor_defaults(config_cls, impl):

@@ -58,8 +58,8 @@ from typing import Any
 import numpy as np
 
 from wcfm.data import truth as tiers
+from wcfm.data.voxels import UPCAST_MODES, voxels_from
 from wcfm.data.voxels import upcast as upcast_to
-from wcfm.data.voxels import voxels_from
 
 from .format import EvalSet, FeatureBlock, FeatureStore, Provenance, event_key_hash
 from .loading import checkpoint_sha256, inference_sources, inference_step, load_module
@@ -132,7 +132,7 @@ def extract(
     eval_set_id: str = "",
     sources: Sequence[str] = ("student", "teacher"),
     taps: Sequence[str] = (),
-    upcast: bool = False,
+    upcast: bool | str = False,
     max_images: int = -1,
     rows: str = "all",
     pool_per_class: int = DEFAULT_POOL_PER_CLASS,
@@ -145,6 +145,7 @@ def extract(
     apa: int = -1,
     view: str = "",
     pool_spec: PoolSpec | None = None,
+    no_instance: bool = False,
     gradient_batches: int = 0,
     git_sha: str = "",
     map_location: str | None = None,
@@ -156,14 +157,17 @@ def extract(
     raising, so `--sources=student,teacher` is a sensible default across a sweep in which some
     runs trained without a teacher. Asking for no available branch at all does raise.
 
-    `upcast` writes every strided tap on the pixel rows, each pixel taking its parent's
-    features, so the probes can score it; without it a strided tap keeps its own coordinates.
+    `upcast` writes every strided tap on the pixel rows so the probes can score it: `True` or
+    `"parent"`, each pixel takes its parent's features; `"idw"`, an inverse-distance average over
+    the parent's 3x3 neighbourhood (`wcfm.data.voxels.upcast`). Without it a strided tap keeps
+    its own coordinates. The provenance records the mode.
 
     `loader` is iterated twice when `eval_set_root` holds no set yet. Against an existing set it
     must reach every event the set holds; its order and batch size are free.
     """
     import torch
 
+    upcast = upcast_mode(upcast)
     checkpoint = Path(checkpoint)
     store_root, eval_set_root = Path(store_root), Path(eval_set_root)
     if rows not in ("all", "pooled"):
@@ -200,6 +204,8 @@ def extract(
     # comes from `pool_spec`, whose defaults are the archived constants.
     spec = pool_spec or PoolSpec()
     spec.per_class = int(pool_per_class)
+    if no_instance:
+        spec.instance_max_queries = 0
     spec.seed = int(pool_seed)
     row_index, pools, event_sample = _draw_pools(
         truth=truth,
@@ -312,7 +318,7 @@ def extract(
             "n_rows": int(len(row_index)),
             "device": str(device),
             "cap_bound": bool(cap_bound),
-            "upcast": bool(upcast),
+            "upcast": upcast or False,
             "module": _provenance_of(module),
         },
     )
@@ -452,7 +458,7 @@ class _FeaturePass:
         *,
         sources: Sequence[str],
         taps: Sequence[str],
-        upcast: bool = False,
+        upcast: str | None = None,
         rows: str,
         event_keys: np.ndarray,
         offsets: np.ndarray,
@@ -463,7 +469,7 @@ class _FeaturePass:
         self.store = store
         self.sources = list(sources)
         self.taps = tuple(taps)
-        self.upcast = bool(upcast)
+        self.upcast = upcast
         self.rows = rows
         self.index = {str(k): i for i, k in enumerate(event_keys)}
         self.seen = np.zeros(len(event_keys), dtype=bool)
@@ -548,7 +554,8 @@ class _FeaturePass:
                     expected[stride] = _strided_counts(xs, stride)
                 _check_alignment(source, tap, vox, xs, stride, expected.get(stride))
                 if self.upcast and stride > 1:
-                    feats = upcast_to(vox, bundle.out, stride).detach().float().cpu().numpy()
+                    feats = upcast_to(vox, bundle.out, stride, self.upcast)
+                    feats = feats.detach().float().cpu().numpy()
                     stride = 1
                 else:
                     feats = vox.feature_tensor.detach().float().cpu().numpy()
@@ -834,6 +841,20 @@ def _tap_stride(module, tap: str) -> int:
 def _provenance_of(module) -> dict:
     hook = getattr(module, "provenance", None)
     return dict(hook()) if callable(hook) else {}
+
+
+def upcast_mode(upcast: bool | str | None) -> str | None:
+    """The upcast mode a flag value asks for: `None` (off), `"parent"` or `"idw"`.
+
+    `True` and the CLI's bare `--upcast` (`"true"`) mean `"parent"`.
+    """
+    if upcast in (None, False, "", "false", "0"):
+        return None
+    if upcast in (True, "true", "1"):
+        return "parent"
+    if upcast in UPCAST_MODES:
+        return str(upcast)
+    raise ValueError(f"--upcast takes no value or one of {UPCAST_MODES}, got {upcast!r}")
 
 
 def _to_numpy(x):

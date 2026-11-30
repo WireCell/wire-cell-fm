@@ -150,6 +150,27 @@ def test_pooled_row_space_is_exactly_the_union_of_the_pools():
     np.testing.assert_array_equal(covered, rows)
 
 
+def test_no_instance_pool_shrinks_the_pooled_row_space_and_says_why():
+    """The instance pool holds every pixel of every event a query lands in, so it dominates a
+    pooled store; `instance_max_queries=0` leaves it out and every other pool unchanged."""
+    from wcfm.eval.extract import _draw_pools
+
+    truth, geometry = _fake()
+    full_rows, full, _ = _draw_pools(truth=truth, geometry=geometry, rows="pooled",
+                                     spec=PoolSpec(per_class=50), apa=-1, view="")
+    spec = PoolSpec(per_class=50, instance_max_queries=0)
+    rows, pools, _ = _draw_pools(truth=truth, geometry=geometry, rows="pooled", spec=spec,
+                                 apa=-1, view="")
+    assert "instance_queries" in full and "instance_queries" not in pools
+    assert "instance_event_rows" not in pools
+    assert spec.notes["instance"].startswith("not drawn")
+    union = np.unique(np.concatenate([rows[p] for p in pools.values() if len(p)]))
+    np.testing.assert_array_equal(union, rows)
+    assert np.isin(rows, full_rows).all()
+    for name in pools:
+        np.testing.assert_array_equal(rows[pools[name]], full_rows[full[name]])
+
+
 def test_spec_check_refuses_a_pool_drawn_under_other_constants():
     spec = PoolSpec()
     spec.check("probe_overlap", overlap_thresholds=(0.2, 0.1, 0.3))

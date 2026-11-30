@@ -65,6 +65,9 @@ def build_dataset(
     epoch_split = int(getattr(cfg, "epoch_split", 1))
     if epoch_split != 1 and backend != "sharded":
         raise ValueError(f"data.epoch_split is read by the sharded backend only, not {backend!r}")
+    skip_shards = int(getattr(cfg, "skip_shards", 0))
+    if skip_shards and backend != "sharded":
+        raise ValueError(f"data.skip_shards is read by the sharded backend only, not {backend!r}")
     pixel = bool(getattr(cfg, "return_pixel_truth", False))
     extra = bool(getattr(cfg, "return_extra_truth", False))
     rich = bool(getattr(cfg, "return_rich_truth", False))
@@ -107,6 +110,7 @@ def build_dataset(
             buffer_size=cfg.buffer_size,
             shuffle=shuffle,
             n_subset=cfg.n_subset,
+            skip_shards=skip_shards,
             rank=rank,
             world_size=world_size,
             num_workers=num_workers,

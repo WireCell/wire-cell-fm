@@ -336,9 +336,31 @@ def test_a_capped_run_sub_samples_and_never_relabels():
 # ----------------------------------------------------------------- construction rules
 
 
-def test_an_indivisible_canvas_is_refused_when_candidates_are_built():
-    with pytest.raises(ValueError, match="evenly"):
-        RegionMasker(image_w=1050, image_h=1500, cell_w=64, cell_h=100, build_candidates=True)
+def test_a_partial_edge_cell_enumerates_only_its_pixels_inside_the_canvas():
+    """16x25 does not tile 1050: the last column is 10 pixels wide. Wiping a cell there
+    enumerates those 10x25 pixels and nothing past the edge."""
+    torch.manual_seed(0)
+    m = RegionMasker(
+        image_w=1050,
+        image_h=1500,
+        cell_w=16,
+        cell_h=25,
+        wipe_max=1.0,
+        build_candidates=True,
+        cand_stride=1,
+    )
+    coords = torch.tensor([[1045, 3], [1047, 4]], dtype=torch.int32)
+    offsets = torch.tensor([0, 2], dtype=torch.int64)
+    vox = Voxels(
+        batched_coordinates=IntCoords(coords, offsets=offsets),
+        batched_features=CatFeatures(torch.ones(2, 1), offsets=offsets),
+        offsets=offsets,
+    )
+    r = m(vox)
+    cand = r.cand_coords[0]
+    assert cand.shape[0] == 10 * 25
+    assert int(cand[:, 0].min()) == 1040 and int(cand[:, 0].max()) == 1049
+    assert float(r.occ_targets[0].sum()) == 2.0
 
 
 def test_the_cell_must_divide_the_candidate_stride_when_candidates_are_built():

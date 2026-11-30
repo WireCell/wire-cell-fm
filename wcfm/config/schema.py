@@ -69,6 +69,9 @@ class DataConfig:
     # checkpoint and every epoch-based schedule fall that many times per pass. `optim.epochs`
     # counts these epochs. Changing it on a resume changes which shards the next epoch reads.
     epoch_split: int = 1
+    # Sharded backend only: drop the first this many shards (sorted order) before `n_subset`.
+    # The Michel-fix eval set is that production's shards 0-9, so a run training on it sets 10.
+    skip_shards: int = 0
 
     # Per-pixel truth is opt-in on all three backends because HDF5 decompresses those datasets
     # on every read; event-level truth is always returned. `rich` implies `extra`, which

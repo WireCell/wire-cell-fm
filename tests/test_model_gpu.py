@@ -304,42 +304,31 @@ def test_region_scene_charge_target_alignment(device):
     assert rows_of(b.voxels, 0).shape[0] == 200
 
 
-def test_term_gradients_decomposes_the_objective_on_the_real_backbone(device):
-    """Stage 5's offline gradient probe, against the real sparse-conv forward.
-
-    The framework-side arithmetic -- norms, cosines, accumulation -- is covered on CPU in
-    `tests/test_eval_gradients.py` against a fake module. What only a GPU can check is that the
-    hook itself runs: a real augment, a real forward per view, and `torch.autograd.grad` over
-    the backbone with `retain_graph` while two terms share one view's graph.
+def test_term_gradients_refuse_a_sparse_conv_backbone(device):
+    """warpconvnet's sparse-conv backward frees its kernel map, so every `autograd.grad` after
+    the first over one forward gets `None` through the convolutions and the per-term vectors
+    come out wrong without an error. `term_gradients` refuses such a backbone, and
+    `training_step` leaves `last_term_gradients` unset so the engine skips `TermGrad`.
     """
-    from wcfm.eval.gradients import gradient_report
-
     module = _module().to(device)
     batch = make_batch(counts=(300, 250), width=W, height=H, blob=True).to(device)
+    with pytest.raises(ValueError, match="kernel map"):
+        module.term_gradients(batch)
 
-    grads = module.term_gradients(batch)
-    assert set(grads) == {"dino", "charge"}, "every active term must contribute a gradient"
+    from wcfm.engine.protocol import StepContext
 
-    n_backbone = sum(p.numel() for p in module.backbone.parameters())
-    for name, g in grads.items():
-        assert g.shape == (n_backbone,), f"{name} is not a flat vector over the backbone"
-        assert torch.isfinite(g).all(), f"{name} produced a non-finite gradient"
-        assert float(g.norm()) > 0, f"{name} produced an all-zero gradient"
-
-    # It must not have left gradients on the parameters: `autograd.grad` returns them rather
-    # than accumulating, and a probe that dirtied `.grad` would corrupt a resumed run.
-    assert all(p.grad is None for p in module.backbone.parameters())
-
-    # And the whole report runs end to end through the same loader shape extraction uses.
-    report = gradient_report(
-        module,
-        batch_loader(steps=2, counts=(300, 250), width=W, height=H, blob=True),
+    ctx = StepContext(
+        step=0,
+        epoch=1,
         device=device,
-        max_batches=2,
+        module=module,
+        all_reduce=lambda x, **k: x,
+        extra={"collect_term_gradients": True},
     )
-    assert report["terms"] == ["charge", "dino"]
-    assert report["scope"] == "backbone" and report["n_parameters"] == n_backbone
-    assert -1.0 <= report["cosine"]["charge|dino"] <= 1.0
+    out = module.training_step(batch, ctx)
+    assert module.last_term_gradients is None
+    out.loss.backward()
+    assert any(p.grad is not None for p in module.backbone.conv0.parameters())
 
 
 # ------------------------------------------------------------------- generative occupancy
@@ -367,9 +356,13 @@ def test_the_grown_base_is_the_real_bottlenecks_coordinates(device):
 
 def test_enc2_injection_reaches_the_quarter_stage_and_is_reported(device):
     torch.manual_seed(0)
-    m = MinkUNetAttention(
-        encoding_range=64, stage3=True, inject_roles=("masked", "candidate"), inject_enc2=True
-    ).to(device).eval()
+    m = (
+        MinkUNetAttention(
+            encoding_range=64, stage3=True, inject_roles=("masked", "candidate"), inject_enc2=True
+        )
+        .to(device)
+        .eval()
+    )
     xs, removed = scene(device)
     inject = Injection([InjectionGroup(t, [removed], "masked", 1) for t in ("enc0", "enc2")])
     with torch.no_grad():
@@ -382,9 +375,59 @@ def test_enc2_injection_reaches_the_quarter_stage_and_is_reported(device):
     assert as_pairs(removed) <= as_pairs(bundle.out.coordinate_tensor)
 
 
-def test_grown_occupancy_with_charge_trains_on_the_real_backbone(shared_tmp):
-    """Charge at the masked pixels (injected at enc0 and enc2) plus grown occupancy on three
-    region-wiped copies, through the Trainer. Every token a term uses must move."""
+@pytest.mark.parametrize("grow_enc2", [False, True])
+def test_grown_candidates_have_a_quarter_parent_only_with_grow_enc2(device, grow_enc2):
+    """With `grow_enc2` every `dec_half` row's `// 2` is a `dec_quarter` row, so the
+    transposed convolution hands each candidate a parent; without it the grown ring around the
+    hole has none."""
+    from wcfm.model.augment.masking import MaskResult
+    from wcfm.model.augment.views import View
+    from wcfm.model.terms import OccupancyTerm
+
+    torch.manual_seed(0)
+    m = (
+        MinkUNetAttention(
+            encoding_range=64, stage3=True, inject_roles=("masked", "candidate"), inject_enc2=True
+        )
+        .to(device)
+        .eval()
+    )
+    term = OccupancyTerm(candidates="grown", grow_iters=3, grow_enc2=grow_enc2)
+    term.build(m)
+    xs, removed = scene(device)
+    mask = MaskResult(
+        student=xs,
+        keep=torch.ones(0),
+        masked_coords=[removed],
+        masked_feats=[torch.ones(removed.shape[0], 1, device=device)],
+    )
+    view = View(voxels=xs, clean=xs, is_global=True, mask=mask)
+    with torch.no_grad():
+        bundle = m(xs, term.injection_request(view), ("dec_quarter", "dec_half"))
+    half = bundle.taps["dec_half"].coordinate_tensor
+    parents = as_pairs(torch.div(half, 2, rounding_mode="floor"))
+    quarter = as_pairs(bundle.taps["dec_quarter"].coordinate_tensor)
+    placed = {(g.tap, g.stride, g.role) for g in bundle.injected.groups}
+    assert ("enc1", 2, "candidate") in placed
+    assert (("enc2", 4, "candidate") in placed) == grow_enc2
+    assert (parents <= quarter) == grow_enc2
+
+
+@pytest.mark.parametrize(
+    "charge_taps, grow_enc2, token_norm, used",
+    [
+        (("enc0", "enc2"), False, False, ("enc0__masked", "enc2__masked", "enc1__candidate")),
+        (("enc0",), True, False, ("enc0__masked", "enc1__candidate", "enc2__candidate")),
+        (("enc0",), True, True, ("enc0__masked", "enc1__candidate", "enc2__candidate")),
+    ],
+    ids=["masked_enc2", "grow_enc2", "grow_enc2_token_norm"],
+)
+def test_grown_occupancy_with_charge_trains_on_the_real_backbone(
+    shared_tmp, charge_taps, grow_enc2, token_norm, used
+):
+    """Charge at the masked pixels plus grown occupancy on three region-wiped copies, through
+    the Trainer, with the stride-4 skip given either the `masked` token at the removed pixels or
+    the grown candidates' parents. Every token a term uses must move."""
     from lightning_fabric import Fabric
 
     from wcfm.engine.trainer import Trainer
@@ -403,10 +446,13 @@ def test_grown_occupancy_with_charge_trains_on_the_real_backbone(shared_tmp):
             bottleneck_depth=2,
             inject_roles=("masked", "candidate"),
             inject_enc2=True,
+            token_norm=token_norm,
         ),
         terms={
-            "charge": ChargeTerm(weight=2.0, inject_taps=("enc0", "enc2")),
-            "occupancy": OccupancyTerm(weight=0.3, candidates="grown", grow_iters=3),
+            "charge": ChargeTerm(weight=2.0, inject_taps=charge_taps),
+            "occupancy": OccupancyTerm(
+                weight=0.3, candidates="grown", grow_iters=3, grow_enc2=grow_enc2
+            ),
         },
         augment=Augment(
             masker=RegionMasker(image_w=W, image_h=H, cell_w=16, cell_h=25, wipe_max=0.5),
@@ -414,16 +460,167 @@ def test_grown_occupancy_with_charge_trains_on_the_real_backbone(shared_tmp):
         ),
         teacher=NoTeacher(),
     )
-    used = ("enc0__masked", "enc2__masked", "enc1__candidate")
     before = {k: module.backbone.tokens[k].detach().clone() for k in used}
     trainer = Trainer(
         cfg(shared_tmp, optim__epochs=1, metrics__step_cadence=1, run__precision="32-true"),
         module,
         fabric=Fabric(accelerator="cuda", devices=1, precision="32-true"),
         loader=batch_loader(steps=3, counts=(300, 250), width=W, height=H, blob=True),
-        run_dir=shared_tmp / "gpu_mae_grown",
+        run_dir=shared_tmp / f"gpu_mae_grown_{int(grow_enc2)}{int(token_norm)}",
     )
     result = trainer.fit()
     assert result["steps"] == 3 and result["skipped_nonfinite"] == 0
     for k in used:
         assert not torch.equal(module.backbone.tokens[k].detach().cpu(), before[k].cpu()), k
+
+
+def test_dense_cells_injected_at_the_input_train_charge_and_occupancy(shared_tmp):
+    """Direction A: a `candidate` token at every pixel of every wiped cell, entering after
+    `conv0`; occupancy per pixel at `dec_full`; charge places no token and reads the rows the
+    grid created. 16x25 cells do not tile the 64x64 canvas, so partial cells are clipped."""
+    from lightning_fabric import Fabric
+
+    from wcfm.engine.trainer import Trainer
+    from wcfm.model.augment import RegionMasker
+    from wcfm.model.modules import NoTeacher
+    from wcfm.model.terms import FullOccupancyTerm
+
+    from .test_engine import cfg
+
+    random.seed(0)
+    torch.manual_seed(0)
+    module = SslModule(
+        backbone=MinkUNetAttention(
+            encoding_range=64,
+            stage3=True,
+            bottleneck_depth=2,
+            inject_roles=("candidate",),
+            inject_at="input",
+            bottleneck_prenorm=True,
+            token_norm=True,
+        ),
+        terms={
+            "charge": ChargeTerm(weight=2.0, inject=False),
+            "occupancy": FullOccupancyTerm(weight=0.3, candidates="dense"),
+        },
+        augment=Augment(
+            masker=RegionMasker(
+                image_w=W,
+                image_h=H,
+                cell_w=16,
+                cell_h=25,
+                wipe_max=0.5,
+                build_candidates=True,
+                cand_stride=1,
+            ),
+        ),
+        teacher=NoTeacher(),
+    )
+    before = module.backbone.tokens["enc0__candidate"].detach().clone()
+    trainer = Trainer(
+        cfg(shared_tmp, optim__epochs=1, metrics__step_cadence=1, run__precision="32-true"),
+        module,
+        fabric=Fabric(accelerator="cuda", devices=1, precision="32-true"),
+        loader=batch_loader(steps=3, counts=(300, 250), width=W, height=H, blob=True),
+        run_dir=shared_tmp / "gpu_mae_dense_input",
+    )
+    result = trainer.fit()
+    assert result["steps"] == 3 and result["skipped_nonfinite"] == 0
+    assert not torch.equal(module.backbone.tokens["enc0__candidate"].detach().cpu(), before.cpu())
+    import json
+
+    rows = [
+        json.loads(line)
+        for line in (shared_tmp / "gpu_mae_dense_input" / "metrics" / "step.jsonl")
+        .read_text()
+        .splitlines()
+    ]
+    assert all("charge_missed" in r and "loss_occ" in r for r in rows)
+
+
+def test_supervised_pid_trains_on_the_real_backbone(shared_tmp):
+    """The whole image in, no masker: `out` is on the input rows in their order, which is
+    the join `PidTerm` relies on."""
+    import numpy as np
+    from lightning_fabric import Fabric
+    from torch.utils.data import DataLoader
+
+    from wcfm.engine.trainer import Trainer
+    from wcfm.model.modules import NoTeacher
+    from wcfm.model.terms import PidTerm
+
+    from .test_engine import cfg
+
+    torch.manual_seed(0)
+    rng = np.random.default_rng(0)
+    batches = []
+    for seed in range(3):
+        b = make_batch((300, 250), width=W, height=H, seed=seed, blob=True)
+        b.meta["pixel_labels"] = [
+            rng.integers(0, 7, len(x)).astype(np.int8) for x in b.meta["pixel_labels"]
+        ]
+        batches.append(b)
+    module = SslModule(
+        backbone=MinkUNetAttention(
+            encoding_range=64,
+            stage3=True,
+            bottleneck_depth=2,
+            inject_roles=("masked", "candidate"),
+            inject_at="input",
+            bottleneck_prenorm=True,
+            token_norm=True,
+        ),
+        terms={"pid": PidTerm()},
+        augment=Augment(),
+        teacher=NoTeacher(),
+    )
+    before = module.terms["pid"].head.block.weight.detach().clone()
+    trainer = Trainer(
+        cfg(shared_tmp, optim__epochs=1, metrics__step_cadence=1, run__precision="32-true"),
+        module,
+        fabric=Fabric(accelerator="cuda", devices=1, precision="32-true"),
+        loader=DataLoader(batches, batch_size=None, shuffle=False),
+        run_dir=shared_tmp / "gpu_pid",
+    )
+    result = trainer.fit()
+    assert result["steps"] == 3 and result["skipped_nonfinite"] == 0
+    after = module.terms["pid"].head.block.weight.detach()
+    assert not torch.equal(after.cpu(), before.cpu())
+
+
+def test_instance_nce_reads_every_row_of_out_on_the_real_backbone(device):
+    """At `out` every row is a pixel of the source (visible, or injected at a masked pixel), so
+    every row is labelled, and the term's loss reaches the backbone through the one backward."""
+    from wcfm.model.augment import RegionMasker
+    from wcfm.model.modules import NoTeacher
+    from wcfm.model.terms import InstanceNceTerm, OccupancyTerm
+
+    from .test_model_ssl import ctx_for
+
+    random.seed(0)
+    torch.manual_seed(0)
+    module = SslModule(
+        backbone=MinkUNetAttention(
+            encoding_range=64,
+            stage3=True,
+            bottleneck_depth=2,
+            bottleneck_prenorm=True,
+            inject_roles=("masked", "candidate"),
+        ),
+        terms={
+            "charge": ChargeTerm(weight=2.0),
+            "occupancy": OccupancyTerm(weight=0.3, candidates="grown", grow_iters=3),
+            "instance_nce": InstanceNceTerm(window_px=128),
+        },
+        augment=Augment(
+            masker=RegionMasker(image_w=W, image_h=H, cell_w=16, cell_h=25, wipe_max=0.5),
+        ),
+        teacher=NoTeacher(),
+    ).to(device)
+    batch = make_batch((300, 250), width=W, height=H, blob=True).to(device)
+    out = module.training_step(batch, ctx_for(module))
+    assert out.scalars["nce_labelled"] == 1.0
+    assert out.scalars["nce_anchors"] > 0 and torch.isfinite(out.loss)
+    out.loss.backward()
+    grads = [p.grad for p in module.backbone.parameters() if p.grad is not None]
+    assert grads and all(torch.isfinite(g).all() for g in grads)

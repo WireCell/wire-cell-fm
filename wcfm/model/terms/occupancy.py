@@ -31,9 +31,27 @@ bottleneck's coordinates, `unique(visible // bottleneck_stride)`: each stage dou
 adds the 3x3 neighbourhood until they reach the read stride, then `grow_iters - 1` more 3x3
 dilations run there. Those are exactly the coordinates a stack of stride-2 kernel-3 generative
 transposed convolutions would emit, computed before the forward because they depend on
-geometry alone. The question is then asked of every row of `dec_half`, visible structure
-included, and a row is positive when its 2x2 block holds any pixel of the unmasked image.
+geometry alone. `grow_pre` first dilates the bottleneck's coordinates that many times at the
+bottleneck's stride, which reaches farther into a hole than dilations at the read stride: each
+one adds a bottleneck cell on every side. The question is then asked of every row of
+`dec_half`, visible structure included, and a row is positive when its 2x2 block holds any
+pixel of the unmasked image.
 `test_model_gpu.py` pins the grown base against the real `bottleneck_attn` coordinates.
+
+With `grow_enc2` the same grown set is also requested at `PARENT_TAP`, where projecting it
+onto the stride-4 skip places a `candidate` token above every grown row. `dec_quarter` then
+has a row over each of them, so the kernel-2 transposed convolution into `dec_half` hands
+every candidate a parent carrying the bottleneck's context. Where those tokens go depends on
+the visible pixels alone. A `masked` token at `enc2` must not be added: placed at the removed
+pixels, it gives a `dec_half` row a token parent exactly when its block lost a pixel, which
+answers the question. The backbone refuses a coordinate requested under both roles.
+
+With `candidates="dense"` the masker's enumeration is scored whole: every candidate of every
+wiped cell, no negatives cap. The token set is then the wiped cells' full grid, which depends on
+which cells were wiped and not on where their pixels were; a cap would make the number of
+tokens in a cell follow its positives. `FullOccupancyTerm` reads that question per pixel at
+`dec_full`, for injection at the encoder input (`inject_at: input`) where the tokens also give
+the charge term a row at every removed pixel.
 
 `ChamferTerm` asks the where-question of PoLAr-MAE, where the decoder emits one token per
 masked group and the head predicts the group's points as a set, scored by Chamfer distance.
@@ -67,6 +85,8 @@ class OccupancyTerm(Term):
     #: Candidates are injected at the skip of the same stride, so the decoder emits a feature
     #: at each of them by the time `READ_TAP` is produced.
     INJECT_TAP: ClassVar[str] = "enc1"
+    #: With `grow_enc2`, the skip at twice `READ_STRIDE` that the grown set is projected onto.
+    PARENT_TAP: ClassVar[str] = "enc2"
 
     def __init__(
         self,
@@ -76,16 +96,29 @@ class OccupancyTerm(Term):
         gamma: float = 2.0,
         candidates: str = "masker",
         grow_iters: int = 1,
+        grow_enc2: bool = False,
+        grow_pre: int = 0,
     ):
         super().__init__(weight=weight)
-        if candidates not in ("masker", "grown"):
-            raise ValueError(f"candidates must be 'masker' or 'grown', got {candidates!r}")
+        if candidates not in ("masker", "grown", "dense"):
+            raise ValueError(
+                f"candidates must be 'masker', 'grown' or 'dense', got {candidates!r}"
+            )
         if grow_iters < 1:
             raise ValueError(f"grow_iters must be at least 1, got {grow_iters}")
+        if grow_pre < 0:
+            raise ValueError(f"grow_pre must be non-negative, got {grow_pre}")
+        if grow_pre and candidates != "grown":
+            raise ValueError("grow_pre dilates the grown candidates; set candidates: grown")
+        if grow_enc2 and candidates != "grown":
+            raise ValueError("grow_enc2 projects the grown candidates; set candidates: grown")
         self.alpha = float(alpha)
         self.gamma = float(gamma)
         self.grown = candidates == "grown"
+        self.dense = candidates == "dense"
         self.grow_iters = int(grow_iters)
+        self.grow_enc2 = bool(grow_enc2)
+        self.grow_pre = int(grow_pre)
         self._bott_stride = 0
         self.block: ResidualSparseBlock2D | None = None
         self.head: SparseConv2d | None = None
@@ -149,7 +182,22 @@ class OccupancyTerm(Term):
             )
         if self.grown:
             return
-        if not getattr(masker, "neg_per_pos", None) and not getattr(masker, "max_neg", None):
+        if getattr(masker, "cand_stride", self.READ_STRIDE) != self.READ_STRIDE:
+            raise ValueError(
+                f"term {self.name!r} reads one question per {self.READ_STRIDE}x{self.READ_STRIDE}"
+                f" block and the masker enumerates candidates at stride {masker.cand_stride}; "
+                f"set model.augment.masker.cand_stride: {self.READ_STRIDE}"
+            )
+        capped = getattr(masker, "neg_per_pos", None) or getattr(masker, "max_neg", None)
+        if self.dense:
+            if capped:
+                raise ValueError(
+                    f"term {self.name!r} scores the wiped cells' full grid, and a negatives cap "
+                    "would make each cell's token count follow its positives; unset "
+                    "model.augment.masker.neg_per_pos and max_neg"
+                )
+            return
+        if not capped:
             raise ValueError(
                 f"term {self.name!r} runs on a candidate set that is overwhelmingly empty and "
                 "no negatives cap is set; set model.augment.masker.neg_per_pos or .max_neg, "
@@ -175,6 +223,15 @@ class OccupancyTerm(Term):
                 f"term {self.name!r} grows its own candidates, so the masker's enumeration would "
                 "be computed and ignored; set build_candidates: false"
             )
+        if self.grow_enc2 and (
+            self.PARENT_TAP not in backbone.INJECT_TAPS
+            or backbone.TAP_STRIDE.get(self.PARENT_TAP) != 2 * self.READ_STRIDE
+        ):
+            raise ValueError(
+                f"term {self.name!r} places the grown candidates' parents at "
+                f"{self.PARENT_TAP!r}, and {type(backbone).__name__} injects only at "
+                f"{list(backbone.INJECT_TAPS)}; set model.backbone.inject_enc2: true"
+            )
 
     # ------------------------------------------------------ inside the wrapped forward
 
@@ -198,11 +255,14 @@ class OccupancyTerm(Term):
             if view.mask is None:
                 return None
             coords = grow_candidates(
-                view.voxels, self._bott_stride, self.READ_STRIDE, self.grow_iters
+                view.voxels, self._bott_stride, self.READ_STRIDE, self.grow_iters, self.grow_pre
             )
-            return Injection(
-                [InjectionGroup(self.INJECT_TAP, coords, "candidate", self.READ_STRIDE)]
-            )
+            groups = [InjectionGroup(self.INJECT_TAP, coords, "candidate", self.READ_STRIDE)]
+            if self.grow_enc2:
+                groups.append(
+                    InjectionGroup(self.PARENT_TAP, coords, "candidate", self.READ_STRIDE)
+                )
+            return Injection(groups)
         if view.mask is None or view.mask.cand_coords is None:
             return None
         return Injection(
@@ -257,24 +317,21 @@ class OccupancyTerm(Term):
         seg = (head_out.offsets[1:] - head_out.offsets[:-1]).to(torch.int64)
         counts = torch.cat([seg, seg.new_zeros(view.batch_size - seg.shape[0])])
         loss = occupancy_loss(pred, target, counts, alpha=self.alpha, gamma=self.gamma)
-        n_grown = 0
+        placed = {self.INJECT_TAP: 0, self.PARENT_TAP: 0}
         if bundle.injected is not None:
-            n_grown = sum(
-                int(c.shape[0])
-                for g in bundle.injected.groups
-                if g.tap == self.INJECT_TAP and g.role == "candidate"
-                for c in g.coords
-            )
+            for g in bundle.injected.groups:
+                if g.tap in placed and g.role == "candidate":
+                    placed[g.tap] += sum(int(c.shape[0]) for c in g.coords)
         n = target.numel()
-        return TermOutput(
-            loss=loss,
-            scalars={
-                "loss_occ": float(loss.detach()),
-                "occ_candidates": float(n),
-                "occ_positive_rate": float(target.sum().item()) / n if n else 0.0,
-                "occ_grown": float(n_grown),
-            },
-        )
+        scalars = {
+            "loss_occ": float(loss.detach()),
+            "occ_candidates": float(n),
+            "occ_positive_rate": float(target.sum().item()) / n if n else 0.0,
+            "occ_grown": float(placed[self.INJECT_TAP]),
+        }
+        if self.grow_enc2:
+            scalars["occ_grown_enc2"] = float(placed[self.PARENT_TAP])
+        return TermOutput(loss=loss, scalars=scalars)
 
     def _intersect_with_placed(
         self, bundle: FeatureBundle, coords: list[Tensor], targets: list[Tensor]
@@ -322,6 +379,14 @@ class OccupancyTerm(Term):
         return {}
 
 
+class FullOccupancyTerm(OccupancyTerm):
+    """The occupancy question per pixel: injected at `enc0`, read at `dec_full`."""
+
+    READ_TAP: ClassVar[str] = "dec_full"
+    READ_STRIDE: ClassVar[int] = 1
+    INJECT_TAP: ClassVar[str] = "enc0"
+
+
 def _rows_in(rows: Tensor, other: Tensor) -> Tensor:
     """Boolean mask over `rows`: which of them appear in `other`. Both `[N, 2]` ints.
 
@@ -340,13 +405,14 @@ _NEIGHBOURS = [(dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
 
 
 def grow_candidates(
-    voxels: Voxels, bott_stride: int, read_stride: int, iters: int
+    voxels: Voxels, bott_stride: int, read_stride: int, iters: int, pre: int = 0
 ) -> list[Tensor]:
     """Per image, the coordinates grown from the bottleneck, in units of `read_stride`.
 
     The bottleneck's coordinates are the visible pixels floor-divided by `bott_stride`. Each
     stage doubles every coordinate and adds its 3x3 neighbourhood, until the grid reaches
-    `read_stride`; then `iters - 1` more 3x3 dilations run there. Coordinates are clamped at 0
+    `read_stride`; then `iters - 1` more 3x3 dilations run there. `pre` 3x3 dilations run at
+    `bott_stride` before the first doubling. Coordinates are clamped at 0
     and not above, and may repeat: `inject_into_skip` deduplicates them against the skip.
     """
     coords = voxels.coordinate_tensor
@@ -356,6 +422,9 @@ def grow_candidates(
     for b in range(len(voxels.offsets) - 1):
         c = coords[int(voxels.offsets[b]) : int(voxels.offsets[b + 1])]
         g = torch.unique(torch.div(c, bott_stride, rounding_mode="floor"), dim=0)
+        for _ in range(pre):
+            g = (g[:, None, :] + off[None, :, :]).reshape(-1, coords.shape[1]).clamp_(min=0)
+            g = torch.unique(g, dim=0)
         for step in range(stages + iters - 1):
             if step:
                 g = torch.unique(g, dim=0)

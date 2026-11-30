@@ -565,7 +565,7 @@ def test_upcast_writes_a_strided_tap_on_the_pixel_rows_and_concat_reads_both(tmp
 
     store = FeatureStore(tmp_path / "f")
     prov = store.provenance()
-    assert prov.tap_strides == {OUT_TAP: 1, "half": 1} and prov.extra["upcast"] is True
+    assert prov.tap_strides == {OUT_TAP: 1, "half": 1} and prov.extra["upcast"] == "parent"
     half = np.asarray(store.features("student", "half"), dtype=np.float32)
     assert half.shape[0] == res.n_pixels
     fx = load_features(tmp_path / "f", tap="out+half", eval_set_root=tmp_path / "e")

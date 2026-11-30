@@ -80,7 +80,8 @@ class PoolSpec:
     vertex_val_pixels: int = 200_000
     vertex_t0_ticks: float = DEFAULT_VERTEX_T0_TICKS
 
-    #: `probe_instance.DEFAULT_MAX_QUERIES`.
+    #: `probe_instance.DEFAULT_MAX_QUERIES`. 0 draws no instance pool: its rows are every pixel
+    #: of every event holding a query, so it alone puts nearly every pixel into a pooled store.
     instance_max_queries: int = 100_000
 
     #: `probe_event.DEFAULT_MAX_PIXELS_PER_EVENT`.
@@ -391,7 +392,9 @@ def draw_pools(
     #    give a 50,000-pixel event the same say as a 500-pixel one. But the probe votes among
     #    a query's neighbours *within its own event*, so the rows it needs are every truthed
     #    pixel of every event a query landed in, which is what `instance_event_rows` carries.
-    if "pixel_trackid" in truth:
+    if spec.instance_max_queries == 0:
+        spec.notes["instance"] = "not drawn: instance_max_queries=0"
+    elif "pixel_trackid" in truth:
         _, itm = instance_truth_mask(labels, truth["pixel_trackid"])
         truth_idx = np.where(itm)[0]
         if len(truth_idx) <= spec.instance_max_queries:

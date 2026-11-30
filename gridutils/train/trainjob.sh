@@ -80,14 +80,21 @@ echo ""
 export NCCL_P2P_DISABLE="${NCCL_P2P_DISABLE:-1}"
 export NCCL_IB_DISABLE="${NCCL_IB_DISABLE:-1}"
 
-# The benchmark cache is copied to local scratch and merged back at the end, so a job does not
-# pay warpconvnet's autotuning on every start and new op shapes reach later jobs. rsync writes
-# each file to a temp name and renames, so concurrent merges from several jobs are safe.
+# The benchmark cache is copied to local scratch and copied back by every sync, so a job does not
+# pay warpconvnet's autotuning on every start and new op shapes reach later jobs. The copy back
+# replaces the GPFS file whole: the last job to sync wins. A kernel override
+# (`WARPCONVNET_*_ALGO_MODE`) is cached as if it had won the benchmark and would slow every later
+# job, so a job that sets one never copies back.
 wp_cache_gpfs="${cache_dir}/warpconvnet"
 wp_cache="${_CONDOR_SCRATCH_DIR}/warpconvnet"
 data_cache="${cache_dir}/data"
 mkdir -p "$wp_cache_gpfs" "$data_cache"
 cp -r "$wp_cache_gpfs" "$wp_cache" 2>/dev/null || mkdir -p "$wp_cache"
+wp_cache_share=1
+for v in "${!WARPCONVNET_@}"; do
+  [[ $v == *_ALGO_MODE ]] && wp_cache_share=0
+done
+[ "$wp_cache_share" = 1 ] || echo "  kernel override set: the warpconvnet cache stays in scratch"
 export WARPCONVNET_USE_FP16_ACCUM=false
 export WARPCONVNET_BENCHMARK_CACHE_DIR="$wp_cache"
 export PYTHONUNBUFFERED=1
@@ -167,7 +174,7 @@ sync_back() {
   echo "Syncing ${scratch_run} -> ${outdir}"
   mkdir -p "$outdir"
   rsync -a "${scratch_run}/" "${outdir}/" || echo "WARNING: rsync of the run directory failed"
-  rsync -a "${wp_cache}/" "${wp_cache_gpfs}/" || true
+  [ "$wp_cache_share" = 1 ] && rsync -a "${wp_cache}/" "${wp_cache_gpfs}/" || true
 }
 
 # Periodic mid-run sync. Checkpoints land in scratch as soon as they are written, but via the
