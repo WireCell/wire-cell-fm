@@ -304,42 +304,31 @@ def test_region_scene_charge_target_alignment(device):
     assert rows_of(b.voxels, 0).shape[0] == 200
 
 
-def test_term_gradients_decomposes_the_objective_on_the_real_backbone(device):
-    """Stage 5's offline gradient probe, against the real sparse-conv forward.
-
-    The framework-side arithmetic -- norms, cosines, accumulation -- is covered on CPU in
-    `tests/test_eval_gradients.py` against a fake module. What only a GPU can check is that the
-    hook itself runs: a real augment, a real forward per view, and `torch.autograd.grad` over
-    the backbone with `retain_graph` while two terms share one view's graph.
+def test_term_gradients_refuse_a_sparse_conv_backbone(device):
+    """warpconvnet's sparse-conv backward frees its kernel map, so every `autograd.grad` after
+    the first over one forward gets `None` through the convolutions and the per-term vectors
+    come out wrong without an error. `term_gradients` refuses such a backbone, and
+    `training_step` leaves `last_term_gradients` unset so the engine skips `TermGrad`.
     """
-    from wcfm.eval.gradients import gradient_report
-
     module = _module().to(device)
     batch = make_batch(counts=(300, 250), width=W, height=H, blob=True).to(device)
+    with pytest.raises(ValueError, match="kernel map"):
+        module.term_gradients(batch)
 
-    grads = module.term_gradients(batch)
-    assert set(grads) == {"dino", "charge"}, "every active term must contribute a gradient"
+    from wcfm.engine.protocol import StepContext
 
-    n_backbone = sum(p.numel() for p in module.backbone.parameters())
-    for name, g in grads.items():
-        assert g.shape == (n_backbone,), f"{name} is not a flat vector over the backbone"
-        assert torch.isfinite(g).all(), f"{name} produced a non-finite gradient"
-        assert float(g.norm()) > 0, f"{name} produced an all-zero gradient"
-
-    # It must not have left gradients on the parameters: `autograd.grad` returns them rather
-    # than accumulating, and a probe that dirtied `.grad` would corrupt a resumed run.
-    assert all(p.grad is None for p in module.backbone.parameters())
-
-    # And the whole report runs end to end through the same loader shape extraction uses.
-    report = gradient_report(
-        module,
-        batch_loader(steps=2, counts=(300, 250), width=W, height=H, blob=True),
+    ctx = StepContext(
+        step=0,
+        epoch=1,
         device=device,
-        max_batches=2,
+        module=module,
+        all_reduce=lambda x, **k: x,
+        extra={"collect_term_gradients": True},
     )
-    assert report["terms"] == ["charge", "dino"]
-    assert report["scope"] == "backbone" and report["n_parameters"] == n_backbone
-    assert -1.0 <= report["cosine"]["charge|dino"] <= 1.0
+    out = module.training_step(batch, ctx)
+    assert module.last_term_gradients is None
+    out.loss.backward()
+    assert any(p.grad is not None for p in module.backbone.conv0.parameters())
 
 
 # ------------------------------------------------------------------- generative occupancy

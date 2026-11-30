@@ -38,6 +38,7 @@ from typing import Any, NamedTuple
 import torch
 from torch import Tensor, nn
 from warpconvnet.geometry.types.voxels import Voxels
+from warpconvnet.nn.modules.sparse_conv import SparseConv2d
 
 from wcfm.data.voxels import Batch
 from wcfm.engine.protocol import StepContext, StepOutput
@@ -362,7 +363,12 @@ class SslModule(nn.Module):
         # Asked for by the engine only on a step where a collector declaring `needs =
         # {"term_grads"}` fires -- `needs` is a class attribute, so every rank agrees on which
         # steps those are, which is what makes the all-reduce at the end safe.
-        want_grads = bool(ctx.extra.get("collect_term_gradients"))
+        # Never with warpconvnet sparse convolutions: their backward frees its kernel map, so
+        # after a per-term `autograd.grad` the real backward gets no gradient through them.
+        # The step's `term_grads` is then absent and the engine skips `TermGrad`.
+        want_grads = bool(ctx.extra.get("collect_term_gradients")) and not _sparse_conv_in(
+            self.backbone
+        )
         shared_params = [p for p in self.backbone.parameters() if p.requires_grad]
 
         # ONE forward over every scored view: one arming, one backward. `forward`'s docstring
@@ -465,6 +471,12 @@ class SslModule(nn.Module):
         terms compete over. A term's own head is not contested, so a cosine involving it would
         measure nothing.
         """
+        if _sparse_conv_in(self.backbone):
+            raise ValueError(
+                f"{type(self.backbone).__name__} has warpconvnet sparse convolutions, whose "
+                "backward frees its kernel map: every gradient after the first over one forward "
+                "is silently None through them, so these per-term vectors would be wrong"
+            )
         params = list(self.backbone.parameters()) if params is None else list(params)
         ctx = _inference_context(self, step, batch.voxels.coordinate_tensor.device)
 
@@ -629,6 +641,11 @@ class SslModule(nn.Module):
             epochs=1,
             steps_per_epoch=total,
         )
+
+
+def _sparse_conv_in(module: nn.Module) -> bool:
+    """Whether `module` runs a warpconvnet `SparseConv2d`, so allows one backward per forward."""
+    return any(isinstance(m, SparseConv2d) for m in module.modules())
 
 
 def _per_clean_view(plan: ViewPlan, encode) -> list:
