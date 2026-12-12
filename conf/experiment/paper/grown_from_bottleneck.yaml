@@ -1,0 +1,18 @@
+# @package _global_
+#
+# Grown-from-bottleneck, the paper headline: `mae_frontier` with one masked copy of each
+# event per step (Tables tab:strategies_results, tab:readout, tab:why, tab:maskratio,
+# tab:ablations; backbone of the label-efficiency study).
+#
+# Seeds 43 and 44 add `run.seed=<n>` and `run.name=wcfm_mae_frontier_prenorm_lr60_c1_s<n>`.
+
+defaults:
+  - /experiment/mae_frontier
+  - _self_
+
+run:
+  name: wcfm_mae_frontier_prenorm_lr60_c1
+
+model:
+  augment:
+    copies: 1

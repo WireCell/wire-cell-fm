@@ -1,0 +1,15 @@
+# @package _global_
+#
+# Tokens-at-input with 4 attention blocks in the bottleneck
+# (Table tab:ablations, comment).
+
+defaults:
+  - /experiment/paper/tokens_at_input
+  - _self_
+
+run:
+  name: wcfm_mae_dense_input_c1_occw000_bn4
+
+model:
+  backbone:
+    bottleneck_depth: 4

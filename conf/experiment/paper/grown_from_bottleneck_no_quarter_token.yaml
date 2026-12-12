@@ -1,0 +1,18 @@
+# @package _global_
+#
+# Grown-from-bottleneck without the `masked` token at the quarter-resolution skip: charge
+# injects at `enc0` only (Table tab:why, no quarter-resolution token).
+
+defaults:
+  - /experiment/paper/grown_from_bottleneck
+  - _self_
+
+run:
+  name: wcfm_mae_frontier_noenc2tok_c1
+
+model:
+  terms:
+    charge:
+      inject_taps: [enc0]
+  backbone:
+    inject_enc2: false

@@ -1,0 +1,19 @@
+# @package _global_
+#
+# Tokens-at-input with the occupancy question per 2x2 block at `dec_half`, w_occ = 0.3
+# (Table tab:occ_input).
+#
+# Seeds 43 and 44 add `run.seed=<n>` and `run.name=wcfm_mae_dense_input_c1_occblk030_s<n>`.
+
+defaults:
+  - /experiment/paper/tokens_at_input
+  - override /model/term@model.terms.occupancy: occupancy_block
+  - _self_
+
+run:
+  name: wcfm_mae_dense_input_c1_occblk030
+
+model:
+  terms:
+    occupancy:
+      weight: 0.3

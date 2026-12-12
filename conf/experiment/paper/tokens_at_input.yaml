@@ -1,0 +1,34 @@
+# @package _global_
+#
+# Tokens-at-input: a `candidate` token at every pixel of every wiped cell, entering at the
+# encoder input; charge reads the rows those tokens create and places no token of its own;
+# the occupancy term is present at weight 0 (Tables tab:strategies_results, tab:readout,
+# tab:why, tab:occ_input, tab:maskratio, tab:ablations; label-efficiency backbone).
+#
+# Seeds 43 and 44 add `run.seed=<n>` and `run.name=wcfm_mae_dense_input_c1_occw000_s<n>`.
+
+defaults:
+  - /experiment/mae_frontier
+  - override /model/term@model.terms.occupancy: occupancy_full
+  - _self_
+
+run:
+  name: wcfm_mae_dense_input_c1_occw000
+
+model:
+  terms:
+    occupancy:
+      weight: 0.0
+      candidates: dense
+    charge:
+      inject_taps: []
+      inject: false
+  backbone:
+    inject_at: input
+    inject_enc2: false
+    token_norm: true
+  augment:
+    masker:
+      build_candidates: true
+      cand_stride: 1
+    copies: 1

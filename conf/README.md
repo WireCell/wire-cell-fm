@@ -46,6 +46,7 @@ merger plus a `_target_` to `__init__` caller.
 | `metrics/` | `default` | `minimal`, `full` | which collectors run |
 | `launch/` | `single_gpu` | `multi_2gpu`, `multi_6gpu` | devices, strategy, DDP flags |
 | `experiment/` | — | `+experiment=<name>` | a whole run pinned as one file |
+| `experiment/paper/` | — | `+experiment=paper/<name>` | every training in the paper; index in its `README.md` |
 
 The `data/` blocks are three productions across three readers, plus the training default:
 

@@ -1,0 +1,20 @@
+# @package _global_
+#
+# Tokens-at-input at twice the channel width and peak lr 3e-5 (Table tab:ablations, comment;
+# stopped at epoch 24).
+
+defaults:
+  - /experiment/paper/tokens_at_input
+  - _self_
+
+run:
+  name: wcfm_mae_dense_input_c1_occw000_w2_lr30
+
+model:
+  backbone:
+    widths: [128, 128, 256, 256]
+    out_dim: 256
+    attn_ch: 512
+
+optim:
+  lr: 3e-05

@@ -1,0 +1,16 @@
+# @package _global_
+#
+# Tokens-at-input with 8x12-pixel mask cells (Table tab:ablations, comment).
+
+defaults:
+  - /experiment/paper/tokens_at_input
+  - _self_
+
+run:
+  name: wcfm_mae_dense_input_c1_occw000_cell8x12
+
+model:
+  augment:
+    masker:
+      cell_w: 8
+      cell_h: 12

@@ -1,0 +1,29 @@
+# @package _global_
+#
+# Label efficiency, frozen (Table tab:labeleff): the grown-from-bottleneck backbone (seed 42,
+# epoch 50) kept fixed and a linear PID head on `out+bottleneck_attn` trained at lr 1e-3, here on
+# 100% of the labelled events. Other fractions, backbones and seeds are overrides; see README.md.
+#
+# Submitted as written, this resumes that run in its own directory; to train again,
+# give a new `run.name`.
+
+defaults:
+  - /experiment/pid_supervised
+  - _self_
+
+run:
+  name: wcfm_pid_e2_frozencat_p100_preL
+  save_every: 2
+  save_at: []
+
+model:
+  init_from: /gpfs01/lbne/users/fm/mvicenzi/CONDOR_OUT/wcfm_mae_frontier_prenorm_lr60_c1/checkpoints/checkpoint_epoch50.pt
+  terms:
+    pid:
+      read: out+bottleneck_attn
+
+optim:
+  epochs: 10
+  warmup_epochs: 1
+  freeze_backbone: true
+  lr: 1.0e-3

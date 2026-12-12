@@ -1,0 +1,11 @@
+# @package _global_
+#
+# Grown-from-bottleneck with three independently masked copies of each event per step, the
+# `mae_frontier` recipe as it stands (Table tab:ablations, masked copies per event).
+
+defaults:
+  - /experiment/mae_frontier
+  - _self_
+
+run:
+  name: wcfm_mae_frontier_prenorm_lr60

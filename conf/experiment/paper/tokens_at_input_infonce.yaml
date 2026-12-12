@@ -1,0 +1,11 @@
+# @package _global_
+#
+# Tokens-at-input with the instance-level InfoNCE term trained jointly (Sec. sec:nce).
+
+defaults:
+  - /experiment/paper/tokens_at_input
+  - /model/term@model.terms.instance_nce: instance_nce
+  - _self_
+
+run:
+  name: wcfm_mae_dense_input_c1_occw000_nce

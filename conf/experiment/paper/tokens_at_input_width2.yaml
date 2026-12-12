@@ -1,0 +1,16 @@
+# @package _global_
+#
+# Tokens-at-input at twice the channel width (Table tab:ablations, comment: unstable at this lr).
+
+defaults:
+  - /experiment/paper/tokens_at_input
+  - _self_
+
+run:
+  name: wcfm_mae_dense_input_c1_occw000_w2
+
+model:
+  backbone:
+    widths: [128, 128, 256, 256]
+    out_dim: 256
+    attn_ch: 512

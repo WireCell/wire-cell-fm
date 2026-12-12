@@ -1,0 +1,15 @@
+# @package _global_
+#
+# Tokens-at-input with at most 75% of the active pixels removed (Table tab:maskratio).
+
+defaults:
+  - /experiment/paper/tokens_at_input
+  - _self_
+
+run:
+  name: wcfm_mae_dense_input_c1_occw000_wipe075
+
+model:
+  augment:
+    masker:
+      wipe_max: 0.75

@@ -1,0 +1,16 @@
+# @package _global_
+#
+# Grown-from-bottleneck with 8x12-pixel mask cells (Table tab:ablations).
+
+defaults:
+  - /experiment/paper/grown_from_bottleneck
+  - _self_
+
+run:
+  name: wcfm_mae_frontier_prenorm_lr60_c1_cell8x12
+
+model:
+  augment:
+    masker:
+      cell_w: 8
+      cell_h: 12

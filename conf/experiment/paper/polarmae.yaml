@@ -1,0 +1,10 @@
+# @package _global_
+#
+# PoLAr-MAE reference, scored at epoch 42 (Table tab:others).
+
+defaults:
+  - /experiment/polarmae_long_globalnorm
+  - _self_
+
+run:
+  name: wcfm_polarmae_200k_10M_lr35_gnorm

@@ -1,0 +1,27 @@
+# @package _global_
+#
+# DINO reference: per-pixel DINO, encoder only, on the grown-from-bottleneck encoder (stage 3,
+# pre-norm bottleneck of 1 block), 5 ranks (Table tab:others).
+#
+# Seeds 43 and 44 add `run.seed=<n>` and `run.name=wcfm_dino2M_enconly_frontier_prenorm_depth1_s<n>`.
+
+defaults:
+  - /experiment/dino_enconly
+  - _self_
+
+run:
+  name: wcfm_dino2M_enconly_frontier_prenorm_depth1
+
+launch:
+  devices: 5
+
+model:
+  backbone:
+    widths: [64, 64, 128, 128]
+    attn_ch: 256
+    out_dim: 128
+    stage3: true
+    bottleneck_depth: 1
+    bottleneck_prenorm: true
+    encoding_range: 160
+    encoding_dim: 16

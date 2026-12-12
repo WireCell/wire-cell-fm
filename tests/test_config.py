@@ -51,13 +51,13 @@ def test_model_and_experiment_files_declare_package_global(group: str):
     """Absolute-path defaults entries land correctly without the header, so the file looks
     like it works; only the trailing overrides silently vanish.
 
-    Top-level files only. A sub-group file (``conf/model/backbone/attn_mae.yaml``) lands at its
-    group path by design and must NOT carry the header; ``tests/test_model_config.py`` pins
-    that half.
+    For `model`, top-level files only. A sub-group file (``conf/model/backbone/attn_mae.yaml``)
+    lands at its group path by design and must NOT carry the header; ``tests/test_model_config.py``
+    pins that half. Every file under `experiment/`, `paper/` included, is a whole run.
     """
     offenders = [
         p.relative_to(CONF)
-        for p in (CONF / group).glob("*.yaml")
+        for p in (CONF / group).glob("*.yaml" if group == "model" else "**/*.yaml")
         if not p.read_text().lstrip().startswith(PACKAGE_GLOBAL)
     ]
     assert not offenders, f"missing '{PACKAGE_GLOBAL}' as the first line: {offenders}"
@@ -65,7 +65,8 @@ def test_model_and_experiment_files_declare_package_global(group: str):
 
 def test_the_default_training_set_is_the_200k_prefix_of_the_2m_production(hydra_conf):
     """Every preset trains on it unless it says `override /data:`; the subset is the data
-    option's, so no preset restates `n_subset`."""
+    option's, so no top-level preset restates `n_subset`. The `paper/label_efficiency_*` presets
+    set it as the fraction of labelled events, which is what that study varies."""
     cfg = compose(config_name="config", overrides=["model=_stub"])
     assert cfg.data.sharded_dir.endswith("shards_fdhd_sparse_2M_mixed_apa0W")
     assert cfg.data.n_subset == 200000

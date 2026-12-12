@@ -1,0 +1,28 @@
+# @package _global_
+#
+# Label efficiency, fine-tuned without first training the head (Sec. sec:labeleff_e2, plain
+# fine-tuning): the grown-from-bottleneck backbone (seed 42, epoch 50) with a random PID head,
+# every parameter trained at the supervised recipe's lr, here on 10% of the labelled events with
+# extra checkpoints for the validation pick. See README.md.
+#
+# Submitted as written, this resumes that run in its own directory; to train again,
+# give a new `run.name`.
+
+defaults:
+  - /experiment/pid_supervised
+  - _self_
+
+run:
+  name: wcfm_pid_e2_ft_p10_preL_dense
+  save_every: 20
+  save_at: [2, 4, 6, 8, 10, 12, 14, 16, 18]
+
+data:
+  n_subset: 18974
+
+model:
+  init_from: /gpfs01/lbne/users/fm/mvicenzi/CONDOR_OUT/wcfm_mae_frontier_prenorm_lr60_c1/checkpoints/checkpoint_epoch50.pt
+
+optim:
+  epochs: 100
+  warmup_epochs: 10

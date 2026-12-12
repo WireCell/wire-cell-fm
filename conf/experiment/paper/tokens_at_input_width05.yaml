@@ -1,0 +1,16 @@
+# @package _global_
+#
+# Tokens-at-input at half the channel width (Table tab:ablations, comment; parameter count).
+
+defaults:
+  - /experiment/paper/tokens_at_input
+  - _self_
+
+run:
+  name: wcfm_mae_dense_input_c1_occw000_w05
+
+model:
+  backbone:
+    widths: [32, 32, 64, 64]
+    out_dim: 64
+    attn_ch: 128

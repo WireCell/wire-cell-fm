@@ -1,0 +1,15 @@
+# @package _global_
+#
+# Grown-from-bottleneck pre-trained, without labels, on the supervised reference's events: the
+# Michel-fix production minus the eval shards (Sec. sec:labeleff_ref, domain control).
+
+defaults:
+  - /experiment/paper/grown_from_bottleneck
+  - override /data: fdhd_smeared_200k_mixed_michelfix_sharded
+  - _self_
+
+run:
+  name: wcfm_mae_frontier_prenorm_lr60_c1_mfx
+
+data:
+  skip_shards: 10

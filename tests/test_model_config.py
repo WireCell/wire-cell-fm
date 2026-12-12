@@ -17,7 +17,10 @@ from wcfm.config.store import register_all, register_plugins
 
 CONF = Path(__file__).resolve().parents[1] / "conf"
 PRESETS = sorted(p.stem for p in (CONF / "model").glob("*.yaml"))
-EXPERIMENTS = sorted(p.stem for p in (CONF / "experiment").glob("*.yaml"))
+EXPERIMENTS = sorted(
+    str(p.relative_to(CONF / "experiment").with_suffix(""))
+    for p in (CONF / "experiment").rglob("*.yaml")
+)
 
 
 @pytest.fixture
@@ -283,7 +286,7 @@ def test_preset_files_declare_package_global_and_subgroups_do_not():
 
 @pytest.mark.parametrize("experiment", EXPERIMENTS)
 def test_every_experiment_composes(hydra_all, experiment):
-    """Every file in `conf/experiment/` must actually load.
+    """Every file in `conf/experiment/` and its sub-folders (`paper/`) must actually load.
 
     A defaults entry `- /model: hybrid` where `model` is already a group in `conf/config.yaml`
     fails with "Multiple values for model"; the preset needs `override`. A composition failure
