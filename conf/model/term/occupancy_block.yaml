@@ -1,0 +1,6 @@
+# Focal BCE per 2x2 block: the masker's full-resolution candidates are injected at `enc0`, as
+# `occupancy_full` does, and pooled to one question per block read at `dec_half` (one decoder
+# stage below the charge head's `out`). Meant for `candidates: dense` with `inject_at: input`
+# and `cand_stride: 1`.
+defaults:
+  - base_occupancy_block

@@ -341,6 +341,14 @@ class FullOccupancyTermConfig(OccupancyTermConfig):
     _target_: str = "wcfm.model.terms.FullOccupancyTerm"
 
 
+@dataclass
+class BlockOccupancyTermConfig(OccupancyTermConfig):
+    """The occupancy question per 2x2 block: full-resolution candidates injected at `enc0`,
+    pooled to blocks and read at `dec_half`."""
+
+    _target_: str = "wcfm.model.terms.BlockOccupancyTerm"
+
+
 # ---------------------------------------------------------------------------------- module
 
 
@@ -405,6 +413,7 @@ GROUPS: tuple[tuple[str, str, type], ...] = (
     ("model/term", "base_distill", DistillTermConfig),
     ("model/term", "base_occupancy", OccupancyTermConfig),
     ("model/term", "base_occupancy_full", FullOccupancyTermConfig),
+    ("model/term", "base_occupancy_block", BlockOccupancyTermConfig),
     ("model/term", "base_chamfer", ChamferTermConfig),
     ("model/term", "base_energy", EnergyTermConfig),
     ("model/term", "base_pid", PidTermConfig),

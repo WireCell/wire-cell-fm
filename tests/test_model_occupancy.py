@@ -23,8 +23,14 @@ import torch  # noqa: E402
 from wcfm.model.augment import Augment, BlockMasker, Cropper, RegionMasker  # noqa: E402
 from wcfm.model.backbones.base import Injection, InjectionGroup  # noqa: E402
 from wcfm.model.modules import NoTeacher, SslModule  # noqa: E402
-from wcfm.model.terms import ChargeTerm, FullOccupancyTerm, OccupancyTerm  # noqa: E402
+from wcfm.model.terms import (  # noqa: E402
+    BlockOccupancyTerm,
+    ChargeTerm,
+    FullOccupancyTerm,
+    OccupancyTerm,
+)
 from wcfm.model.terms.losses import occupancy_loss  # noqa: E402
+from wcfm.model.terms.occupancy import pool_to_blocks  # noqa: E402
 
 from .fake_backbone import LinearBackbone, make_batch  # noqa: E402
 
@@ -483,10 +489,11 @@ def test_copies_share_one_teacher_encode():
 
 
 class InputBackbone(LinearBackbone):
-    """A fake that injects at the encoder input and serves a full-resolution decoder tap."""
+    """A fake that injects at the encoder input and declares full- and half-resolution decoder
+    taps (for `validate`; its forward serves neither)."""
 
-    TAPS = ("enc0", "hidden", "dec_full")
-    TAP_STRIDE = {"enc0": 1, "hidden": 1, "dec_full": 1}
+    TAPS = ("enc0", "hidden", "dec_half", "dec_full")
+    TAP_STRIDE = {"enc0": 1, "hidden": 1, "dec_half": 2, "dec_full": 1}
     inject_at = "input"
 
     def tap_dim(self, tap: str) -> int:
@@ -517,6 +524,37 @@ def test_the_masker_stride_must_match_the_read_stride():
     bb = InputBackbone(inject_roles=("candidate",))
     with pytest.raises(ValueError, match="cand_stride: 1"):
         _validated(FullOccupancyTerm(candidates="dense"), bb, _dense_masker(cand_stride=2))
+
+
+def test_block_occupancy_places_full_resolution_tokens_and_reads_half_resolution():
+    bb = InputBackbone(inject_roles=("candidate",))
+    term = _validated(BlockOccupancyTerm(candidates="dense"), bb, _dense_masker())
+    assert (term.READ_TAP, term.READ_STRIDE, term.INJECT_TAP, term.cand_stride) == (
+        "dec_half",
+        2,
+        "enc0",
+        1,
+    )
+    with pytest.raises(ValueError, match="cand_stride: 1"):
+        _validated(BlockOccupancyTerm(candidates="dense"), bb, _dense_masker(cand_stride=2))
+    from wcfm.model.augment.views import View
+
+    torch.manual_seed(7)
+    coords = torch.tensor([[1, 1], [9, 2], [13, 13], [5, 10]], dtype=torch.int32)
+    vox = voxels_from(coords, torch.ones(4, 1), torch.tensor([0, 4], dtype=torch.int64))
+    r = _dense_masker()(vox)
+    req = term.injection_request(View(voxels=r.student, clean=r.student, is_global=True, mask=r))
+    assert [(g.tap, g.role, g.stride) for g in req.groups] == [("enc0", "candidate", 1)]
+
+
+def test_pool_to_blocks_marks_a_block_positive_when_any_candidate_is():
+    c = torch.tensor([[0, 0], [1, 0], [0, 1], [1, 1], [2, 0], [3, 1], [5, 5]])
+    t = torch.tensor([0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0])
+    (bc,), (bt,) = pool_to_blocks([c], [t], 2)
+    got = {tuple(x.tolist()): float(y) for x, y in zip(bc, bt, strict=True)}
+    assert got == {(0, 0): 1.0, (1, 0): 0.0, (2, 2): 1.0}
+    (ec,), (et,) = pool_to_blocks([c[:0]], [t[:0]], 2)
+    assert ec.shape[0] == 0 and et.shape[0] == 0
 
 
 def test_charge_never_injects_at_the_removed_pixels_when_occupancy_is_asked_at_the_input():

@@ -19,7 +19,7 @@ from .losses import (
     occupancy_loss,
     two_stage_mean,
 )
-from .occupancy import FullOccupancyTerm, OccupancyTerm
+from .occupancy import BlockOccupancyTerm, FullOccupancyTerm, OccupancyTerm
 from .pid import PidTerm, balanced_cross_entropy
 
 __all__ = [
@@ -33,6 +33,7 @@ __all__ = [
     "GroupTerm",
     "InstanceNceTerm",
     "OccupancyTerm",
+    "BlockOccupancyTerm",
     "FullOccupancyTerm",
     "PidTerm",
     "PixelDINOLoss",

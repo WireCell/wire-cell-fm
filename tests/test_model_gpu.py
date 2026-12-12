@@ -474,16 +474,18 @@ def test_grown_occupancy_with_charge_trains_on_the_real_backbone(
         assert not torch.equal(module.backbone.tokens[k].detach().cpu(), before[k].cpu()), k
 
 
-def test_dense_cells_injected_at_the_input_train_charge_and_occupancy(shared_tmp):
+@pytest.mark.parametrize("occ", ["FullOccupancyTerm", "BlockOccupancyTerm"])
+def test_dense_cells_injected_at_the_input_train_charge_and_occupancy(shared_tmp, occ):
     """Direction A: a `candidate` token at every pixel of every wiped cell, entering after
-    `conv0`; occupancy per pixel at `dec_full`; charge places no token and reads the rows the
-    grid created. 16x25 cells do not tile the 64x64 canvas, so partial cells are clipped."""
+    `conv0`; occupancy per pixel at `dec_full`, or per 2x2 block at `dec_half`; charge places
+    no token and reads the rows the grid created. 16x25 cells do not tile the 64x64 canvas, so
+    partial cells are clipped."""
     from lightning_fabric import Fabric
 
     from wcfm.engine.trainer import Trainer
+    from wcfm.model import terms
     from wcfm.model.augment import RegionMasker
     from wcfm.model.modules import NoTeacher
-    from wcfm.model.terms import FullOccupancyTerm
 
     from .test_engine import cfg
 
@@ -501,7 +503,7 @@ def test_dense_cells_injected_at_the_input_train_charge_and_occupancy(shared_tmp
         ),
         terms={
             "charge": ChargeTerm(weight=2.0, inject=False),
-            "occupancy": FullOccupancyTerm(weight=0.3, candidates="dense"),
+            "occupancy": getattr(terms, occ)(weight=0.3, candidates="dense"),
         },
         augment=Augment(
             masker=RegionMasker(
@@ -522,7 +524,7 @@ def test_dense_cells_injected_at_the_input_train_charge_and_occupancy(shared_tmp
         module,
         fabric=Fabric(accelerator="cuda", devices=1, precision="32-true"),
         loader=batch_loader(steps=3, counts=(300, 250), width=W, height=H, blob=True),
-        run_dir=shared_tmp / "gpu_mae_dense_input",
+        run_dir=shared_tmp / f"gpu_mae_dense_input_{occ}",
     )
     result = trainer.fit()
     assert result["steps"] == 3 and result["skipped_nonfinite"] == 0
@@ -531,11 +533,12 @@ def test_dense_cells_injected_at_the_input_train_charge_and_occupancy(shared_tmp
 
     rows = [
         json.loads(line)
-        for line in (shared_tmp / "gpu_mae_dense_input" / "metrics" / "step.jsonl")
+        for line in (shared_tmp / f"gpu_mae_dense_input_{occ}" / "metrics" / "step.jsonl")
         .read_text()
         .splitlines()
     ]
     assert all("charge_missed" in r and "loss_occ" in r for r in rows)
+    assert all(r["occ_dropped"] == 0 and r["occ_candidates"] > 0 for r in rows)
 
 
 @pytest.mark.parametrize("read", ["out", "out+bottleneck_attn"])

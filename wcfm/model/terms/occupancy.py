@@ -51,7 +51,8 @@ wiped cell, no negatives cap. The token set is then the wiped cells' full grid, 
 which cells were wiped and not on where their pixels were; a cap would make the number of
 tokens in a cell follow its positives. `FullOccupancyTerm` reads that question per pixel at
 `dec_full`, for injection at the encoder input (`inject_at: input`) where the tokens also give
-the charge term a row at every removed pixel.
+the charge term a row at every removed pixel. `BlockOccupancyTerm` places the same tokens and
+asks the question per 2x2 block at `dec_half` instead, pooling each block's candidates.
 
 `ChamferTerm` asks the where-question of PoLAr-MAE, where the decoder emits one token per
 masked group and the head predicts the group's points as a set, scored by Chamfer distance.
@@ -87,6 +88,14 @@ class OccupancyTerm(Term):
     INJECT_TAP: ClassVar[str] = "enc1"
     #: With `grow_enc2`, the skip at twice `READ_STRIDE` that the grown set is projected onto.
     PARENT_TAP: ClassVar[str] = "enc2"
+    #: The stride the masker enumerates candidates at and the tokens are placed at; `None` is
+    #: `READ_STRIDE`. A finer stride than the read pools each block's candidates into one
+    #: question before scoring (`BlockOccupancyTerm`).
+    CAND_STRIDE: ClassVar[int | None] = None
+
+    @property
+    def cand_stride(self) -> int:
+        return self.CAND_STRIDE or self.READ_STRIDE
 
     def __init__(
         self,
@@ -182,11 +191,11 @@ class OccupancyTerm(Term):
             )
         if self.grown:
             return
-        if getattr(masker, "cand_stride", self.READ_STRIDE) != self.READ_STRIDE:
+        if getattr(masker, "cand_stride", self.cand_stride) != self.cand_stride:
             raise ValueError(
-                f"term {self.name!r} reads one question per {self.READ_STRIDE}x{self.READ_STRIDE}"
-                f" block and the masker enumerates candidates at stride {masker.cand_stride}; "
-                f"set model.augment.masker.cand_stride: {self.READ_STRIDE}"
+                f"term {self.name!r} places its candidate tokens at stride {self.cand_stride} "
+                f"and the masker enumerates candidates at stride {masker.cand_stride}; "
+                f"set model.augment.masker.cand_stride: {self.cand_stride}"
             )
         capped = getattr(masker, "neg_per_pos", None) or getattr(masker, "max_neg", None)
         if self.dense:
@@ -268,7 +277,7 @@ class OccupancyTerm(Term):
         return Injection(
             [
                 InjectionGroup(
-                    self.INJECT_TAP, view.mask.cand_coords, "candidate", self.READ_STRIDE
+                    self.INJECT_TAP, view.mask.cand_coords, "candidate", self.cand_stride
                 )
             ]
         )
@@ -293,6 +302,8 @@ class OccupancyTerm(Term):
                 "validate() should have refused this configuration"
             )
         coords, targets, n_unplaced = self._intersect_with_placed(bundle, coords, targets)
+        if self.cand_stride != self.READ_STRIDE:
+            coords, targets = pool_to_blocks(coords, targets, self.READ_STRIDE // self.cand_stride)
         pred, target, counts, n_missed = gather_at_coords(
             head_out, coords, targets, on_miss="drop"
         )
@@ -385,6 +396,45 @@ class FullOccupancyTerm(OccupancyTerm):
     READ_TAP: ClassVar[str] = "dec_full"
     READ_STRIDE: ClassVar[int] = 1
     INJECT_TAP: ClassVar[str] = "enc0"
+
+
+class BlockOccupancyTerm(OccupancyTerm):
+    """The occupancy question per 2x2 block, asked of full-resolution input tokens.
+
+    The candidates are enumerated and injected exactly as `FullOccupancyTerm` does (stride 1,
+    at `enc0`), so the charge term sees the same input; only the question moves down one
+    decoder stage, to `dec_half`. A block is positive when any of its placed candidates
+    coincides with a removed voxel. Charge reads `out = final(dec_full)`, so the two heads no
+    longer share the last decoder block.
+    """
+
+    READ_TAP: ClassVar[str] = "dec_half"
+    READ_STRIDE: ClassVar[int] = 2
+    INJECT_TAP: ClassVar[str] = "enc0"
+    CAND_STRIDE: ClassVar[int | None] = 1
+
+
+def pool_to_blocks(
+    coords: list[Tensor], targets: list[Tensor], factor: int
+) -> tuple[list[Tensor], list[Tensor]]:
+    """Per image, candidates in units of stride s pooled to blocks of `factor x factor`: the
+    block coordinates (units of `factor * s`) and each block's target, the max of its
+    candidates' (positive when any of them is)."""
+    out_c: list[Tensor] = []
+    out_t: list[Tensor] = []
+    for c, t in zip(coords, targets, strict=True):
+        if c.numel() == 0:
+            out_c.append(c)
+            out_t.append(t)
+            continue
+        blocks, inv = torch.unique(
+            torch.div(c, factor, rounding_mode="floor"), dim=0, return_inverse=True
+        )
+        pooled = torch.zeros(blocks.shape[0], dtype=torch.float32, device=t.device)
+        pooled.scatter_reduce_(0, inv, t.to(torch.float32), reduce="amax", include_self=True)
+        out_c.append(blocks)
+        out_t.append(pooled.to(t.dtype))
+    return out_c, out_t
 
 
 def _rows_in(rows: Tensor, other: Tensor) -> Tensor:
