@@ -368,7 +368,9 @@ def test_only_rank_zero_writes_and_both_ranks_resume_from_it(two_rank_fabric, sh
     fabric.barrier()
 
     checkpoints = sorted(p.name for p in (run_dir / "checkpoints").glob("*.pt"))
-    assert checkpoints == ["checkpoint_epoch1.pt"], f"unexpected checkpoints: {checkpoints}"
+    assert checkpoints == ["checkpoint_epoch1.pt", "init.pt"], (
+        f"unexpected checkpoints: {checkpoints}"
+    )
 
     resumed = _trainer(fabric, run_dir, optim__epochs=2, run__save_every=1, run__resume="auto")
     result = resumed.fit()

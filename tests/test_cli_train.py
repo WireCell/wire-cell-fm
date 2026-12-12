@@ -252,6 +252,23 @@ def test_the_toy_module_satisfies_the_contract():
     assert type(module).__name__ == "ToyModule"
 
 
+def test_run_seed_fixes_the_initial_weights():
+    """Two runs with the same `run.seed` start from the same weights, so they can be compared
+    step for step; another seed starts elsewhere."""
+    import torch
+    from omegaconf import OmegaConf
+
+    def weights(seed):
+        cfg = {"run": {"seed": seed}, "model": {"_target_": "tests.toy.ToyModule"}}
+        return build_module(OmegaConf.create(cfg)).net.weight.detach().clone()
+
+    torch.manual_seed(0)
+    first = weights(7)
+    torch.manual_seed(1)
+    assert torch.equal(weights(7), first), "the process's RNG state before the build is irrelevant"
+    assert not torch.equal(weights(8), first)
+
+
 # ------------------------------------------------------------------ a real run
 
 

@@ -7,9 +7,11 @@ Procedure:
   for DDP and builds the optimizer from its declared `param_groups`, builds the schedules
   from `len(loader)`, instantiates the collectors, resumes if `run.resume` resolves to a
   file, writes the run directory and opens the metrics writer.
-- `fit()` walks the epochs: reshuffle the reader, run the epoch, checkpoint on the
-  configured cadence, write the epoch record. It stops early on preemption, after writing
-  `latest.pt`.
+- `fit()` writes `checkpoints/init.pt` (epoch 0: the initial weights and RNG state) on a run
+  that starts at epoch 1, then walks the epochs: reshuffle the reader, run the epoch,
+  checkpoint on the configured cadence, write the epoch record. It stops early on preemption,
+  after writing `latest.pt`. `run.resume=<run>/checkpoints/init.pt` replays a run from its
+  start; `resume: auto` and `wcfm eval` read only `latest.pt` and `checkpoint_epoch*.pt`.
 - `_run_epoch()` walks the batches: zero the gradients on an accumulation boundary and apply
   the schedules, move the batch, build the `StepContext`, call `training_step` and backward
   the loss it returns. On the micro-step that closes the window: clip, check the gradients
@@ -369,6 +371,9 @@ class Trainer:
                 "skipped_nonfinite": self.skipped_nonfinite,
                 "skipped_oom": self.skipped_oom,
             }
+
+        if self.start_epoch == 1 and self.fabric.is_global_zero:
+            self._save(self.run_dir / "checkpoints" / "init.pt", 0)
 
         with PreemptionGuard() as guard, self.writer:
             for epoch in range(self.start_epoch, epochs + 1):

@@ -24,6 +24,8 @@ class RunConfig:
     """Identity, placement and cadence of one run. Nothing here is science."""
 
     name: str = ""
+    # Seeds the initial weights (`build_module`), then the data order, masks and augmentation
+    # (`Trainer.setup`, as seed + rank).
     seed: int = 42
     # Everything a run writes goes under <output_root>/<name>/, in the fixed subdirectories
     # {checkpoints,debug,probes,features,metrics}.

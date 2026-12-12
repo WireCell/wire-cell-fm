@@ -239,11 +239,41 @@ def test_event_keys_survive_a_batch_without_meta():
 def test_save_at_and_save_every_both_reach_the_checkpoint_directory(tmp_path):
     trainer, _ = run(tmp_path, optim__epochs=4, run__save_every=2)
     names = sorted(p.name for p in (tmp_path / "run" / "checkpoints").glob("*.pt"))
-    assert names == ["checkpoint_epoch2.pt", "checkpoint_epoch4.pt"]
+    assert names == ["checkpoint_epoch2.pt", "checkpoint_epoch4.pt", "init.pt"]
 
     trainer, _ = run(tmp_path / "b", optim__epochs=4, run__save_every=0, run__save_at=[3])
     names = sorted(p.name for p in (tmp_path / "b" / "run" / "checkpoints").glob("*.pt"))
-    assert names == ["checkpoint_epoch3.pt", "checkpoint_epoch4.pt"], "the last epoch always saves"
+    assert names == ["checkpoint_epoch3.pt", "checkpoint_epoch4.pt", "init.pt"], (
+        "the last epoch always saves"
+    )
+
+
+def test_a_run_replays_exactly_from_its_init_checkpoint(tmp_path):
+    """`init.pt` holds the weights and RNG state a run started from, so resuming from it
+    retrains the same run even when the code that drew those weights has changed."""
+    from wcfm.engine.checkpoint import load_checkpoint
+
+    first = ToyModule()
+    start = {k: v.detach().clone() for k, v in first.state_dict().items()}
+    run(tmp_path / "a", module=first)
+    init = tmp_path / "a" / "run" / "checkpoints" / "init.pt"
+    ckpt = load_checkpoint(init)
+    assert (ckpt.epoch, ckpt.step) == (0, 0)
+    assert all(torch.equal(ckpt.model[k], v) for k, v in start.items())
+
+    torch.manual_seed(123)
+    replay = ToyModule()
+    run(tmp_path / "b", module=replay, run__resume=str(init))
+    for k, v in first.state_dict().items():
+        assert torch.equal(replay.state_dict()[k], v), k
+
+
+def test_a_resumed_run_keeps_its_init_checkpoint(tmp_path):
+    run(tmp_path, optim__epochs=2, run__save_every=1)
+    init = tmp_path / "run" / "checkpoints" / "init.pt"
+    written = init.stat().st_mtime_ns
+    run(tmp_path, optim__epochs=4, run__save_every=1, run__resume="auto")
+    assert init.stat().st_mtime_ns == written, "only a run starting at epoch 1 writes it"
 
 
 def test_resume_continues_the_step_count_and_restores_the_buffer(tmp_path):

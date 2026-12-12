@@ -114,11 +114,21 @@ def validate(cfg) -> None:
 
 
 def build_module(cfg):
-    """Instantiate `cfg.model` and check it against the contract before the run starts."""
+    """Instantiate `cfg.model` and check it against the contract before the run starts.
+
+    The parameters are initialised under `torch.manual_seed(run.seed)`, so one seed gives one
+    set of initial weights. `Trainer.setup` reseeds afterwards for the data and the masks.
+    `tests/test_cli_train.py` pins that two builds with the same seed are identical.
+    """
+    import torch
     from hydra.utils import instantiate
+    from omegaconf import OmegaConf
 
     from wcfm.engine.protocol import TrainingModule
 
+    seed = OmegaConf.select(cfg, "run.seed")
+    if seed is not None:
+        torch.manual_seed(int(seed))
     module = instantiate(cfg.model)
     missing = [
         name
