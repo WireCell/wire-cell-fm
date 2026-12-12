@@ -91,3 +91,26 @@ def test_a_view_whose_output_rows_differ_is_refused():
     bundle = module.backbone(plan.views[0].voxels, None, ())
     with pytest.raises(RuntimeError, match="joins labels"):
         term.compute(bundle, term.head_forward(bundle), 0, plan, None, None)
+
+
+def test_a_joined_read_feeds_the_head_the_columns_in_the_order_written():
+    """`read="out+hidden"` gives the head `out` and the tap side by side on `out`'s rows, the
+    column order of the extraction's `out+hidden`, so a head trained here applies to it."""
+    term = PidTerm(read="out+hidden")
+    module = module_with(term)
+    assert module.required_taps == ("hidden",)
+    assert term.head.block.weight.shape == (6, 16)
+    batch = labelled()
+    module.normalize(batch.voxels)
+    plan = module.augment(batch)
+    bundle = module.backbone(plan.views[0].voxels, None, module.required_taps)
+    head = term.head_forward(bundle)
+    joined = torch.cat([bundle.out.feature_tensor, bundle.taps["hidden"].feature_tensor], dim=1)
+    assert torch.allclose(head.feature_tensor, term.head.block(joined))
+    assert torch.equal(head.offsets, bundle.out.offsets)
+    term.compute(bundle, head, 0, plan, None, None)
+
+
+def test_a_read_of_a_tap_the_backbone_lacks_is_refused():
+    with pytest.raises(ValueError, match="pid reads"):
+        module_with(PidTerm(read="out+bottleneck_attn"))

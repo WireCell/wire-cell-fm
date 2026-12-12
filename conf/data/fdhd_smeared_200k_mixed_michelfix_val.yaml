@@ -1,0 +1,13 @@
+# A validation slice of the Michel-fix production: its last ten shards (190-199, ~9,740 events),
+# for choosing a checkpoint without looking at the eval set (shards 0-9).
+#
+# `pid_supervised` trains on the shards after the eval set's, `skip_shards: 10`, and `n_subset`
+# keeps a prefix of whole shards: 1,897 events read shards 10-11, 18,974 read 10-28, 94,870 read
+# 10-104. These shards are therefore unseen by any run at or below 179,000 labelled events. A run
+# on the whole production (`n_subset: -1`) trains on them, so it cannot be validated here.
+#
+#   wcfm eval submit <run> --data=fdhd_smeared_200k_mixed_michelfix_val --eval-set-root=<own set>
+backend: sharded
+sharded_dir: /gpfs01/lbne/users/fm/cffm-data/shards_fdhd_sparse_smeared_200k_mixed_apa0W_rich
+global_batch_size: 100
+skip_shards: 190

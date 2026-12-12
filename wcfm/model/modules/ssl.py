@@ -113,6 +113,16 @@ def _warm_start(backbone: nn.Module, path: str) -> None:
         )
 
 
+def _warm_start_terms(terms: nn.ModuleDict, path: str) -> None:
+    """Load every term's weights from the `wcfm` checkpoint at `path`, strictly: a term the
+    file does not hold, or holds with other shapes, raises rather than training from random."""
+    from wcfm.engine.checkpoint import load_checkpoint
+
+    model = load_checkpoint(path).model
+    weights = {k.removeprefix("terms."): v for k, v in model.items() if k.startswith("terms.")}
+    terms.load_state_dict(weights, strict=True)
+
+
 def _ema(student: nn.Module, teacher: nn.Module, momentum: float) -> None:
     with torch.no_grad():
         for s, t in zip(student.parameters(), teacher.parameters(), strict=True):
@@ -178,12 +188,16 @@ class SslModule(nn.Module):
         normalize: FeatureLogTransform | None = None,
         observe_taps: Iterable[str] = (),
         init_from: str | None = None,
+        init_heads: bool = False,
     ):
         super().__init__()
         if not terms:
             raise ValueError("a model needs at least one term; `model.terms` is empty")
         self.backbone = backbone
         self.init_from = init_from
+        self.init_heads = bool(init_heads)
+        if self.init_heads and init_from is None:
+            raise ValueError("init_heads loads the terms from `init_from`, which is not set")
         if init_from is not None:
             # Before the EMA twin is copied, so a teacher starts from the same weights.
             _warm_start(backbone, init_from)
@@ -204,6 +218,8 @@ class SslModule(nn.Module):
             term.name = str(name)
             term.build(backbone)
             self.terms[str(name)] = term
+        if self.init_heads:
+            _warm_start_terms(self.terms, init_from)
 
         # A term that READS a tap must be given it, whatever the metrics config asked for:
         # `observe_taps` is an observation request and a term's is a data dependency. Sorted
@@ -630,6 +646,7 @@ class SslModule(nn.Module):
             "augment": repr(self.augment),
             "normalize": repr(self.normalize) if self.normalize else None,
             "init_from": self.init_from,
+            "init_heads": self.init_heads,
         }
 
     def train(self, mode: bool = True):

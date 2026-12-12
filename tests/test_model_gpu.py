@@ -538,9 +538,10 @@ def test_dense_cells_injected_at_the_input_train_charge_and_occupancy(shared_tmp
     assert all("charge_missed" in r and "loss_occ" in r for r in rows)
 
 
-def test_supervised_pid_trains_on_the_real_backbone(shared_tmp):
+@pytest.mark.parametrize("read", ["out", "out+bottleneck_attn"])
+def test_supervised_pid_trains_on_the_real_backbone(shared_tmp, read):
     """The whole image in, no masker: `out` is on the input rows in their order, which is
-    the join `PidTerm` relies on."""
+    the join `PidTerm` relies on. A joined read upcasts the stride-8 bottleneck onto them."""
     import numpy as np
     from lightning_fabric import Fabric
     from torch.utils.data import DataLoader
@@ -570,17 +571,20 @@ def test_supervised_pid_trains_on_the_real_backbone(shared_tmp):
             bottleneck_prenorm=True,
             token_norm=True,
         ),
-        terms={"pid": PidTerm()},
+        terms={"pid": PidTerm(read=read)},
         augment=Augment(),
         teacher=NoTeacher(),
     )
+    backbone = module.backbone
+    width = backbone.out_dim + (backbone.tap_dim("bottleneck_attn") if "+" in read else 0)
+    assert module.terms["pid"].head.block.weight.shape[1] == width
     before = module.terms["pid"].head.block.weight.detach().clone()
     trainer = Trainer(
         cfg(shared_tmp, optim__epochs=1, metrics__step_cadence=1, run__precision="32-true"),
         module,
         fabric=Fabric(accelerator="cuda", devices=1, precision="32-true"),
         loader=DataLoader(batches, batch_size=None, shuffle=False),
-        run_dir=shared_tmp / "gpu_pid",
+        run_dir=shared_tmp / f"gpu_pid_{read.replace('+', '_')}",
     )
     result = trainer.fit()
     assert result["steps"] == 3 and result["skipped_nonfinite"] == 0

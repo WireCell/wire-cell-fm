@@ -1,5 +1,10 @@
 """Supervised per-pixel PID: a linear head on `out`, cross-entropy against `pixel_labels`.
 
+`read` names what the head reads, as extraction names a probe's features: `"out"`, or taps
+joined with `+` (`"out+bottleneck_attn"`), each strided tap written on `out`'s rows by
+`wcfm.data.voxels.upcast` (parent mode, as `wcfm eval extract --upcast`), columns in the order
+written. A head trained on a joined read is applied to an extraction of the same joined tap.
+
 The classes are the six the PID probe scores, `pixel_labels` 1-6; a 0 (Background, no truth)
 pixel is not scored. The loss is class-balanced: the mean over the classes present in the view
 of each class's mean cross-entropy, the average macro-F1 is taken over. The class prevalences
@@ -20,6 +25,8 @@ import torch
 import torch.nn.functional as F
 from warpconvnet.geometry.types.voxels import Voxels
 from warpconvnet.nn.modules.mlp import Linear
+
+from wcfm.data.voxels import upcast
 
 from ..augment.views import ViewPlan
 from ..backbones.base import Backbone, FeatureBundle
@@ -46,17 +53,40 @@ class PidTerm(Term):
     requires_teacher: ClassVar[bool] = False
     requires_masking: ClassVar[bool] = False
 
-    def __init__(self, *, weight: float = 1.0, n_classes: int = 6) -> None:
+    def __init__(self, *, weight: float = 1.0, n_classes: int = 6, read: str = "out") -> None:
         super().__init__(weight=weight)
         self.n_classes = int(n_classes)
+        self.read = tuple(str(read).split("+"))
+        if len(set(self.read)) != len(self.read):
+            raise ValueError(f"pid read {read!r} names a tap twice")
+        self._strides: dict[str, int] = {}
         self.head: Linear | None = None
 
     def build(self, backbone: Backbone) -> None:
-        self.head = Linear(backbone.out_dim, self.n_classes, bias=True)
+        taps = [t for t in self.read if t != "out"]
+        if unknown := [t for t in taps if t not in backbone.TAPS]:
+            raise ValueError(
+                f"pid reads {unknown} and {type(backbone).__name__} produces "
+                f"{['out', *backbone.TAPS]}"
+            )
+        self._strides = {t: int(backbone.TAP_STRIDE[t]) for t in taps}
+        dim = sum(backbone.out_dim if t == "out" else backbone.tap_dim(t) for t in self.read)
+        self.head = Linear(dim, self.n_classes, bias=True)
+
+    def wants_taps(self) -> tuple[str, ...]:
+        return tuple(t for t in self.read if t != "out")
 
     def head_forward(self, bundle: FeatureBundle) -> Voxels:
         assert self.head is not None, "build() was not called"
-        return self.head(bundle.out)
+        if self.read == ("out",):
+            return self.head(bundle.out)
+        parts = [
+            bundle.out.feature_tensor
+            if t == "out"
+            else upcast(bundle.taps[t], bundle.out, self._strides[t])
+            for t in self.read
+        ]
+        return self.head(bundle.out.replace(batched_features=torch.cat(parts, dim=1)))
 
     def compute(
         self,

@@ -287,6 +287,9 @@ class PidTermConfig:
     _target_: str = "wcfm.model.terms.PidTerm"
     weight: float = 1.0
     n_classes: int = 6
+    # what the head reads: "out", or taps joined with "+" (e.g. "out+bottleneck_attn"), each
+    # strided tap upcast to `out`'s rows; a checkpoint's head width depends on it
+    read: str = "out"
 
 
 @dataclass
@@ -363,6 +366,9 @@ class SslModuleConfig:
     # extracting from this run later needs the file too, as `distill.checkpoint` does. A
     # resumed run loads it and then overwrites it with its own checkpoint.
     init_from: str | None = None
+    # Also load every term's weights from `init_from` (the file must hold each of this run's
+    # terms with the same shapes), so a head trained on the frozen backbone starts the run.
+    init_heads: bool = False
 
 
 @dataclass

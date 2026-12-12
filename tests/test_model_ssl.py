@@ -397,6 +397,27 @@ def test_init_from_loads_the_backbone_but_not_the_tokens(tmp_path):
     assert warm.provenance()["init_from"] == path
 
 
+def test_init_heads_loads_the_terms_too(tmp_path):
+    source = build("charge", teacher=False)
+    path = _save_module(tmp_path, source)
+    torch.manual_seed(1)
+    kw = dict(
+        backbone=LinearBackbone(in_dim=1, hidden=8, out_dim=8),
+        augment=augment(),
+        teacher=NoTeacher(),
+        init_from=path,
+    )
+    warm = SslModule(terms={"charge": ChargeTerm()}, init_heads=True, **kw)
+    src = source.terms.state_dict()
+    for name, t in warm.terms.state_dict().items():
+        assert torch.equal(t, src[name]), name
+    assert warm.provenance()["init_heads"] is True
+    with pytest.raises(RuntimeError, match="Missing key"):
+        SslModule(terms={"dino": DinoTerm()}, init_heads=True, **kw)
+    with pytest.raises(ValueError, match="init_heads"):
+        SslModule(terms={"charge": ChargeTerm()}, init_heads=True, **{**kw, "init_from": None})
+
+
 def test_init_from_a_different_backbone_is_refused(tmp_path):
     path = _save_module(tmp_path, build("charge", teacher=False))
     with pytest.raises(RuntimeError, match="size mismatch"):
