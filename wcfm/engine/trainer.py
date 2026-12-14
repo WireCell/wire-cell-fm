@@ -175,6 +175,15 @@ class Trainer:
         self.start_epoch = 1
         self.skipped_nonfinite = 0
         self.skipped_oom = 0
+        # Dynamic loss scaling for the float16 sparse-convolution kernels (see
+        # `OptimConfig.loss_scale`). Disabled at a starting scale of 1, where every call
+        # below is a pass-through. Its state is checkpointed.
+        self.scaler = torch.amp.GradScaler(
+            self.fabric.device.type,
+            init_scale=float(cfg.optim.loss_scale),
+            growth_interval=int(cfg.optim.loss_scale_growth_interval),
+            enabled=float(cfg.optim.loss_scale) > 1.0,
+        )
 
     # ------------------------------------------------------------------ setup
 
@@ -470,7 +479,9 @@ class Trainer:
                     epoch,
                     self.step,
                     out,
-                    applied,
+                    {**applied, "loss_scale": self.scaler.get_scale()}
+                    if self.scaler.is_enabled()
+                    else applied,
                     timing,
                     grad_norm=getattr(self, "_last_grad_norm", None),
                 )
@@ -521,7 +532,7 @@ class Trainer:
                 # Suppressed on every micro-step but the last, so DDP reduces once per
                 # optimizer step rather than once per batch.
                 with self._no_backward_sync(not ctx.is_last_microstep):
-                    self.fabric.backward(out.loss)
+                    self.fabric.backward(self.scaler.scale(out.loss))
             return out
         except torch.cuda.OutOfMemoryError:
             self.skipped_oom += 1
@@ -543,6 +554,10 @@ class Trainer:
     def _optimizer_step(self, batch: Any) -> bool:
         """Clip, guard against non-finite gradients, step. Returns whether a step happened."""
         assert self.optimizer is not None
+        if self.scaler.is_enabled():
+            # Back to the true gradient before anything reads it: clipping, the finite check,
+            # the optimizer and the gradient collectors all see unscaled values.
+            self.scaler.unscale_(self.optimizer)
         clip = float(self.cfg.optim.clip_grad_norm)
         grad_norm = None
         if clip > 0.0:
@@ -553,18 +568,18 @@ class Trainer:
 
         if not self._grads_finite():
             self.skipped_nonfinite += 1
-            self.writer.write(
-                "step",
-                {
-                    "step": self.step,
-                    "nonfinite_grad": True,
-                    "event_keys": _event_keys(batch),
-                },
-            )
+            record = {"step": self.step, "nonfinite_grad": True, "event_keys": _event_keys(batch)}
+            if self.scaler.is_enabled():
+                # The scale the overflow happened at: an overflow at a large scale is the
+                # expected way the dynamic scale finds its ceiling.
+                record["loss_scale"] = self.scaler.get_scale()
+            self.writer.write("step", record)
             self.optimizer.zero_grad(set_to_none=True)
+            self.scaler.update()  # backs the scale off: `unscale_` recorded the overflow
             return False
 
-        self.optimizer.step()
+        self.scaler.step(self.optimizer)
+        self.scaler.update()
         if grad_norm is not None:
             self._last_grad_norm = float(grad_norm)
         return True
@@ -628,6 +643,7 @@ class Trainer:
                     "world_size": self.world_size,
                     "skipped_nonfinite": self.skipped_nonfinite,
                     "skipped_oom": self.skipped_oom,
+                    "grad_scaler": self.scaler.state_dict(),
                 },
             ),
         )
@@ -643,6 +659,8 @@ class Trainer:
         self.start_epoch = int(ckpt.epoch) + 1
         self.skipped_nonfinite = int(ckpt.meta.get("skipped_nonfinite", 0))
         self.skipped_oom = int(ckpt.meta.get("skipped_oom", 0))
+        if ckpt.meta.get("grad_scaler"):
+            self.scaler.load_state_dict(ckpt.meta["grad_scaler"])
 
         # Only rank 0's RNG state is in the file, so every other rank reseeds. The resume
         # epoch is mixed in because `seed + rank` alone would hand a rank the stream it
