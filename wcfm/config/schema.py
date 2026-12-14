@@ -130,6 +130,17 @@ class OptimConfig:
     # Unused by the shipped presets, but declared anyway: each one changes optimizer
     # construction, checkpoint contents and the resume path together
     clip_grad_norm: float = 0.0
+    # Dynamic loss scaling, `torch.amp.GradScaler`: the loss is multiplied by the current
+    # scale before backward and the gradients divided back in fp32 before clipping and the
+    # step, so the optimizer sees the true gradient. It exists for warpconvnet's sparse
+    # convolutions, which compute forward and backward in float16 even under
+    # `run.precision: 32-true`: a gradient below float16's range reaches the layers beneath
+    # as exactly zero. `loss_scale` is the starting scale (1 disables scaling); a step whose
+    # gradients are not finite is skipped and the scale halved, and after
+    # `loss_scale_growth_interval` finite steps in a row it is doubled. The current scale is
+    # a column of the step stream and is kept in the checkpoint.
+    loss_scale: float = 1.0
+    loss_scale_growth_interval: int = 2000
     accumulate_grad_batches: int = 1
     freeze_backbone: bool = False
     # Keyed by quantity name, which the engine does not enumerate.

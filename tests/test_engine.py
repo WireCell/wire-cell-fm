@@ -60,6 +60,8 @@ def cfg(tmp_path, **over):
             "weight_decay_end": 0.4,
             "warmup_epochs": 0,
             "clip_grad_norm": 0.0,
+            "loss_scale": 1.0,
+            "loss_scale_growth_interval": 2000,
             "accumulate_grad_batches": 1,
             "freeze_backbone": False,
             "schedules": {
@@ -224,6 +226,56 @@ def test_clipping_bounds_the_gradient_norm_and_records_it(tmp_path):
     trainer, _ = run(tmp_path, optim__clip_grad_norm=1e-4)
     rows = _stream(trainer, "step")
     assert all("grad_norm" in r for r in rows[1:]), "the measured norm is a recorded column"
+
+
+def test_a_loss_scale_leaves_the_trajectory_and_the_recorded_gradients_unchanged(tmp_path):
+    """A power-of-two scale is undone exactly before the step, so the run is the unscaled run:
+    same parameters, same recorded gradient norm."""
+    plain, scaled = ToyModule(), ToyModule()
+    scaled.load_state_dict(plain.state_dict())
+    t_plain, _ = run(tmp_path / "plain", module=plain, optim__clip_grad_norm=1e3)
+    t_scaled, _ = run(
+        tmp_path / "scaled", module=scaled, optim__clip_grad_norm=1e3, optim__loss_scale=1024.0
+    )
+    assert torch.equal(plain.net.weight, scaled.net.weight)
+    norms = [[r["grad_norm"] for r in _stream(t, "step")[1:]] for t in (t_plain, t_scaled)]
+    assert norms[0] == norms[1]
+
+
+def test_a_dynamic_loss_scale_halves_on_overflow_and_doubles_after_clean_steps(tmp_path):
+    """Step 2 overflows: that step is skipped and the scale halves; three finite steps later it
+    doubles back. The stream carries the scale after each step, and the overflow record the
+    scale it happened at."""
+    trainer, _ = run(
+        tmp_path,
+        module=ToyModule(explode_at=2),
+        optim__loss_scale=1024.0,
+        optim__loss_scale_growth_interval=3,
+    )
+    rows = _stream(trainer, "step")
+    overflow = [r for r in rows if r.get("nonfinite_grad")]
+    assert [r["loss_scale"] for r in overflow] == [1024.0]
+    scales = [r["loss_scale"] for r in rows if not r.get("nonfinite_grad")]
+    assert scales == [1024.0, 1024.0, 512.0, 512.0, 512.0, 1024.0, 1024.0, 1024.0]
+    assert _scaler(trainer) == (1024.0, 2)
+
+
+def test_a_resumed_run_keeps_the_loss_scale_it_had_reached(tmp_path):
+    """4 finite steps at interval 3 take 1024 to 2048 with one good step banked; 4 more take it
+    to 4096. Restarting from the configured 1024 instead would end at 2048."""
+    dyn = {"optim__loss_scale": 1024.0, "optim__loss_scale_growth_interval": 3}
+    first, _ = run(tmp_path, optim__epochs=1, run__save_every=1, **dyn)
+    assert _scaler(first) == (2048.0, 1)
+
+    trainer2 = Trainer(
+        cfg(tmp_path, optim__epochs=2, run__save_every=1, run__resume="auto", **dyn),
+        ToyModule(),
+        fabric=cpu_fabric(),
+        loader=toy_loader(steps=4),
+        run_dir=tmp_path / "run",
+    )
+    trainer2.fit()
+    assert _scaler(trainer2) == (4096.0, 2)
 
 
 def test_event_keys_survive_a_batch_without_meta():
@@ -487,6 +539,12 @@ def test_an_epoch_with_no_steps_reports_no_epoch_cadence_columns(tmp_path):
     assert trainer.collection.on_epoch(1) == {}, (
         "an epoch with no completed step produced columns, so they came from stale material"
     )
+
+
+def _scaler(trainer: Trainer) -> tuple[float, int]:
+    """The scaler's scale and its count of finite steps since the last change."""
+    state = trainer.scaler.state_dict()
+    return state["scale"], state["_growth_tracker"]
 
 
 def _stream(trainer: Trainer, name: str) -> list[dict]:
