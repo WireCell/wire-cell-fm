@@ -56,6 +56,12 @@ COLUMNS: list[tuple[str, Any, int]] = [
     ("pid_raw", "pid.mlp_raw", 4),
     ("d_pid", "pid.delta_mlp", 4),
     ("pid_miou", "pid.miou_mlp_feat", 4),
+    # The 5-class PID score: heads fitted and scored on Track, Shower, Michel, DeltaRay and Blip
+    # only (`PID5_CLASSES`). A different measurement from the three columns above, never a
+    # stand-in for them.
+    ("pid5_svm", "pid5.svm_feat", 4),
+    ("pid5_mlp", "pid5.mlp_feat", 4),
+    ("pid5_miou", "pid5.miou_mlp_feat", 4),
     # Overlap: F1 on the contaminated call at the headline threshold (0.2). Alternative paths
     # (the tuple form) are for RENAMED keys only. Never point a column at two different
     # measurements -- an MAE and an F1 answer different questions, and a column that silently
@@ -108,6 +114,7 @@ COLUMNS: list[tuple[str, Any, int]] = [
 # writes" -- the second is silent otherwise.
 METRIC_PROBES = [
     ("PID", ("pid",), ("pid.",)),
+    ("PID, 5 classes", ("pid5",), ("pid5.",)),
     ("overlap", ("overlap",), ("overlap.",)),
     ("instance", ("instance",), ("instance.",)),
     ("vertex", ("vertex",), ("vertex.",)),

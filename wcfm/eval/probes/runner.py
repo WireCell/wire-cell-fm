@@ -27,6 +27,7 @@ __all__ = ["STAGES", "probe_argv", "run_stages"]
 #: stage -> (module, function, output filename template, title)
 STAGES: dict[str, tuple[str, str, str]] = {
     "pid": ("probe_pid", "pid_{tag}.json", "particle type, trained head"),
+    "pid5": ("probe_pid5", "pid5_{tag}.json", "particle type, 5 classes, trained head"),
     "knn": ("probe_knn_pid", "pixelknn_{tag}.json", "particle type, untrained k-NN"),
     "overlap": ("probe_overlap", "overlap_{tag}.json", "is a pixel's charge shared?"),
     "instance": ("probe_instance", "instance_{tag}.json", "do neighbours share a particle?"),

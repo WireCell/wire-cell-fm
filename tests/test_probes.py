@@ -212,6 +212,34 @@ def test_pid_scores_the_extraction_pool_and_reports_the_archived_keys(store):
     assert entry["raw_charge_transform"] == "trained"
 
 
+def test_pid5_fits_and_scores_the_five_particle_types_only(store):
+    """The 5-class score drops Background and Other from both pools and averages over the rest."""
+    from wcfm.eval.probes.probe_pid import run_one
+
+    entry = run_one(store, _Args())
+    p, p5 = entry["pid"], entry["pid5"]
+    assert "error" not in p5
+    five = ["Track", "Shower", "Michel", "DeltaRay", "Blip"]
+    assert p5["classes"] == five and p5["headline_classes"] == five
+    assert p5["n_val"] == sum(p5["class_counts_val"].values())
+    dropped = p["class_counts_val"]["Background"] + p["class_counts_val"]["Other"]
+    assert p5["n_val"] == p["n_val"] - dropped
+    assert len(p5["confusion"]["svm_feat"]) == 5
+    for key in ("svm_feat", "mlp_feat", "svm_raw", "mlp_raw", "miou_mlp_feat"):
+        assert key in p5, key
+
+
+def test_the_pid5_stage_scores_the_5_class_pid_alone_and_identically(store):
+    """For stores already scored: the 5-class score without the 7-class refit, same numbers."""
+    from wcfm.eval.probes.probe_pid import run_one
+
+    both = run_one(store, _Args())
+    alone = run_one(store, _Args(), scores=("pid5",))
+    assert "pid" not in alone and alone["metrics_run"] == ["pid5"]
+    assert alone["pid5"]["svm_feat"] == pytest.approx(both["pid5"]["svm_feat"])
+    assert alone["pid5"]["mlp_feat"] == pytest.approx(both["pid5"]["mlp_feat"])
+
+
 def test_pid_gives_the_same_answer_under_both_row_spaces(store, pooled_store):
     """The claim `rows="pooled"` rests on: the probe scores the same pixels either way.
 

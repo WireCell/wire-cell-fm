@@ -286,6 +286,8 @@ class PidTermConfig:
 
     _target_: str = "wcfm.model.terms.PidTerm"
     weight: float = 1.0
+    # pixel_labels 1..n_classes are scored: 6 is the six probe classes, 5 leaves Other out (the
+    # 5-class PID); a checkpoint's head width depends on it
     n_classes: int = 6
     # what the head reads: "out", or taps joined with "+" (e.g. "out+bottleneck_attn"), each
     # strided tap upcast to `out`'s rows; a checkpoint's head width depends on it

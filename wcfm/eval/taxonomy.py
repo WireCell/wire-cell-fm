@@ -12,7 +12,8 @@ is satisfied.
 Every value here is fixed by the results already recorded against it. `PID_NAMES` is the order
 the columns of every `pid_*.json` are in, `PID_CLASSES` is the order pools are concatenated in,
 and `PID_HEADLINE` is which classes enter the macro average. Changing any of them makes a new
-number incomparable with an old one, and nothing raises.
+number incomparable with an old one, and nothing raises. `PID5_CLASSES` defines a second score
+alongside, not a change to these.
 """
 
 from __future__ import annotations
@@ -36,6 +37,11 @@ PID_CLASSES: tuple[int, ...] = (0, 1, 2, 3, 4, 5, 6)
 #: population. It is still pooled and still reported per class -- a probe that never sees it
 #: cannot report the prevalence-weighted score -- just not averaged in.
 PID_HEADLINE: tuple[int, ...] = (1, 2, 3, 4, 5, 6)
+
+#: The five particle types of the 5-class PID score (`pid5` in every `pid_*.json`): heads fitted
+#: and scored on the pixels of these classes only, Background and Other left out of the pools. A
+#: separate score beside the 7-class one, never a redefinition of it.
+PID5_CLASSES: tuple[int, ...] = (1, 2, 3, 4, 5)
 
 #: `probe_knn_pid` scores only the truthed classes, so its class axis is `PID_NAMES` less
 #: Background, and its class index `i` means `PID_CLASSES[i + 1]`.

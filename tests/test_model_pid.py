@@ -72,6 +72,26 @@ def test_the_loss_is_the_balanced_mean_over_the_truth_pixels(masker):
     assert out.counts["pid_pixels"] == 0
 
 
+def test_five_classes_leave_other_out_of_the_loss():
+    """`n_classes=5`: a pixel labelled Other (6) is not scored, as Background (0) is not."""
+    term = PidTerm(n_classes=5)
+    module = module_with(term)
+    batch = labelled()
+    module.normalize(batch.voxels)
+    plan = module.augment(batch)
+    view = plan.views[0]
+    bundle = module.backbone(view.voxels, None, ())
+    head = term.head_forward(bundle)
+    out = term.compute(bundle, head, 0, plan, None, None)
+
+    labels = torch.as_tensor(np.concatenate(view.meta["pixel_labels"])).long()
+    keep = (labels > 0) & (labels < 6)
+    assert head.feature_tensor.shape[1] == 5
+    expected = balanced_cross_entropy(head.feature_tensor[keep], labels[keep] - 1)
+    assert torch.allclose(out.loss, expected)
+    assert out.scalars["pid_pixels"] == float(keep.sum())
+
+
 def test_without_pixel_truth_it_names_the_fix():
     term = PidTerm()
     module = module_with(term)

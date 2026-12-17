@@ -118,6 +118,19 @@ def test_soft_axes_warn_because_they_invalidate_some_columns_not_all():
     assert "pool_per_class" in text
 
 
+def test_the_5_class_pid_score_gets_its_own_columns_and_only_where_recorded():
+    """`pid5` tabulates as pid5_*, beside the 7-class columns; an entry without it shows a gap,
+    never the 7-class number."""
+    with5 = _entry(pid5={"svm_feat": 0.7, "mlp_feat": 0.72})
+    merged = {"a:ep1:student": with5, "b:ep1:student": _entry()}
+    header, rows, _ = build_rows(merged)
+    assert "pid5_svm" in header and "pid5_mlp" in header
+    by_run = {r["run"]: r for r in rows}
+    assert by_run["a:ep1:student"]["pid5_svm"] == "0.7000"
+    assert by_run["a:ep1:student"]["pid_svm"] == "0.5000"
+    assert by_run["b:ep1:student"]["pid5_svm"] == "-"
+
+
 def test_a_uniform_table_warns_about_nothing():
     merged = {"a:ep1:student": _entry(), "b:ep2:student": _entry()}
     assert check_comparability(merged) == []

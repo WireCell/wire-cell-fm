@@ -4,6 +4,12 @@ Headline is macro-F1 over the six PIDs (Background is pooled and predicted, but 
 see `PID_HEADLINE`), reported for two fixed heads (linear SVM, small MLP) and for the raw-charge
 input. The difference is what the backbone added.
 
+A second, 5-class score is written beside it as `pid5`: the same heads fitted and scored on the
+pixels of the five particle types only (`PID5_CLASSES`: Background and Other left out of both
+pools), macro-F1 over all five. Same pools, same seeds; only the class set differs. The `pid`
+stage writes both; the `pid5` stage (`probe_pid5`) writes the 5-class score alone, for a store
+already scored before it existed.
+
 Both sides of the split are class-balanced, up to `pool_per_class` pixels per PID per side. That
 is deliberate: this metric exists to compare checkpoints, and an unbalanced macro-F1 here is
 dominated by sampling noise on the rare PIDs.
@@ -28,7 +34,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..taxonomy import PID_CLASSES, PID_HEADLINE, PID_NAMES
+from ..taxonomy import PID5_CLASSES, PID_CLASSES, PID_HEADLINE, pid_name
 from .features import Features, load_features, raw_charge
 from .linear_heads import fit_mlp, fit_svm
 from .results import run_header, run_label, write_json
@@ -137,18 +143,32 @@ def _trivial_scores(y_true: np.ndarray, headline_idx, k: int, seed: int) -> dict
     return out
 
 
-def pid_metric(fx: Features, raw: np.ndarray, seed: int, device: str) -> dict:
-    """Train SVM + MLP heads on `feat` and on `raw`; score the balanced pool."""
+def pid_metric(
+    fx: Features,
+    raw: np.ndarray,
+    seed: int,
+    device: str,
+    classes=PID_CLASSES,
+    headline_classes=PID_HEADLINE,
+) -> dict:
+    """Train SVM + MLP heads on `feat` and on `raw`; score the balanced pool.
+
+    `classes` are the PIDs the heads are fitted and scored on: the pools keep only pixels of
+    these, and `headline_classes` (a subset) enter the macro averages.
+    """
     from sklearn.metrics import confusion_matrix
     from sklearn.preprocessing import StandardScaler
 
     y = fx.truth["pixel_labels"].astype(np.int64)
-    classes, names, headline_classes = list(PID_CLASSES), list(PID_NAMES), list(PID_HEADLINE)
+    classes, headline_classes = list(classes), list(headline_classes)
+    names = [pid_name(c) for c in classes]
     per_class = fx.pool_spec.per_class
 
     # Read, not drawn -- see the module docstring. Same recipe, same seeds, one population for
-    # the whole suite.
+    # the whole suite. The pools are balanced over every PID, so keeping a subset of classes
+    # keeps them balanced.
     tr, va = fx.pool("pid_train"), fx.pool("pid_val")
+    tr, va = tr[np.isin(y[tr], classes)], va[np.isin(y[va], classes)]
     if len(tr) == 0 or len(va) == 0:
         return {"error": "empty train or val pool"}
 
@@ -216,7 +236,7 @@ def pid_metric(fx: Features, raw: np.ndarray, seed: int, device: str) -> dict:
             tag = f"{head}_{src}"
             conf = confusion_matrix(yva, pred, labels=all_idx)
             m = _metrics_from_confusion(conf, headline_idx)
-            # Headline key, unchanged: macro-F1 over the six types.
+            # Headline key: macro-F1 over `headline_classes`.
             res[tag] = m["m_f1"]
             res[f"miou_{tag}"] = m["m_iou"]
             macro[tag] = m
@@ -242,35 +262,7 @@ def pid_metric(fx: Features, raw: np.ndarray, seed: int, device: str) -> dict:
     return res
 
 
-def run_one(store_root: Path, args) -> dict:
-    fx = load_features(
-        store_root, source=args.source, tap=args.tap, eval_set_root=args.eval_set_root
-    )
-    fx.require("pixel_labels")
-
-    print(f"\n=== {run_label(store_root, args.source, args.tap)} ===")
-    print(f"  events={fx.n_events}  rows={fx.n_pixels}  D={fx.feat.shape[1]}")
-    ep = fx.provenance.get("epoch", "?")
-    bb = fx.provenance.get("backbone_name", "?")
-    print(f"  provenance: epoch={ep} backbone={bb} rows={fx.provenance.get('rows')}")
-
-    raw = raw_charge(fx)
-    tr, va = fx.pool("pid_train"), fx.pool("pid_val")
-    print(
-        f"  pools: {len(tr)} train / {len(va)} val pixels, drawn at extraction "
-        f"(per_class={fx.pool_spec.per_class}, seed={fx.pool_spec.seed})"
-    )
-
-    entry = run_header(fx, fx.pool_spec.seed, fx.pool_spec.per_class)
-    entry["metrics_run"] = ["pid"]
-
-    t0 = time.time()
-    entry["pid"] = pid_metric(fx, raw, args.seed, args.device)
-    p = entry["pid"]
-    if "error" in p:
-        print(f"  pid     ERROR: {p['error']}")
-        return entry
-
+def _print_pid(p: dict) -> None:
     print(f"  pid balanced  (n_val={p['n_val']})")
     print(
         f"    macro-F1   svm {p['svm_feat']:.4f} (raw {p['svm_raw']:.4f}, "
@@ -311,17 +303,62 @@ def run_one(store_root: Path, args) -> dict:
             f"F1 {v:.4f}  IoU {iou:.4f}  P {pr:.4f}  R {rc:.4f}{scored}"
         )
 
+
+
+def run_one(store_root: Path, args, scores: tuple[str, ...] = ("pid", "pid5")) -> dict:
+    """Score `scores` on one store: "pid" (the six PIDs, Background pooled) and/or "pid5"."""
+    fx = load_features(
+        store_root, source=args.source, tap=args.tap, eval_set_root=args.eval_set_root
+    )
+    fx.require("pixel_labels")
+
+    print(f"\n=== {run_label(store_root, args.source, args.tap)} ===")
+    print(f"  events={fx.n_events}  rows={fx.n_pixels}  D={fx.feat.shape[1]}")
+    ep = fx.provenance.get("epoch", "?")
+    bb = fx.provenance.get("backbone_name", "?")
+    print(f"  provenance: epoch={ep} backbone={bb} rows={fx.provenance.get('rows')}")
+
+    raw = raw_charge(fx)
+    tr, va = fx.pool("pid_train"), fx.pool("pid_val")
+    print(
+        f"  pools: {len(tr)} train / {len(va)} val pixels, drawn at extraction "
+        f"(per_class={fx.pool_spec.per_class}, seed={fx.pool_spec.seed})"
+    )
+
+    entry = run_header(fx, fx.pool_spec.seed, fx.pool_spec.per_class)
+    entry["metrics_run"] = list(scores)
+
+    t0 = time.time()
+    if "pid" in scores:
+        p = entry["pid"] = pid_metric(fx, raw, args.seed, args.device)
+        if "error" in p:
+            print(f"  pid     ERROR: {p['error']}")
+        else:
+            _print_pid(p)
+    if "pid5" in scores:
+        p5 = entry["pid5"] = pid_metric(fx, raw, args.seed, args.device, PID5_CLASSES, PID5_CLASSES)
+        if "error" in p5:
+            print(f"  pid5    ERROR: {p5['error']}")
+        else:
+            print(
+                f"  pid 5-class  (n_val={p5['n_val']})  svm {p5['svm_feat']:.4f} "
+                f"(raw {p5['svm_raw']:.4f})  mlp {p5['mlp_feat']:.4f} (raw {p5['mlp_raw']:.4f})"
+            )
     print(f"  [{time.time() - t0:.0f}s]")
     return entry
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+    scores: tuple[str, ...] = ("pid", "pid5"),
+    name: str = "pid",
+) -> int:
     from .runner import probe_argv
 
-    args = probe_argv("pid", argv, default_out="pid_probe.json")
+    args = probe_argv(name, argv, default_out=f"{name}_probe.json")
     results = {}
     for store in args.features:
-        results[run_label(store, args.source, args.tap)] = run_one(Path(store), args)
+        results[run_label(store, args.source, args.tap)] = run_one(Path(store), args, scores)
         write_json(results, args.out)
     write_json(results, args.out)
     print(f"\nwrote {args.out}")

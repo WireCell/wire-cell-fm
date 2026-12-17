@@ -5,10 +5,12 @@ joined with `+` (`"out+bottleneck_attn"`), each strided tap written on `out`'s r
 `wcfm.data.voxels.upcast` (parent mode, as `wcfm eval extract --upcast`), columns in the order
 written. A head trained on a joined read is applied to an extraction of the same joined tap.
 
-The classes are the six the PID probe scores, `pixel_labels` 1-6; a 0 (Background, no truth)
-pixel is not scored. The loss is class-balanced: the mean over the classes present in the view
-of each class's mean cross-entropy, the average macro-F1 is taken over. The class prevalences
-span two orders of magnitude, so an unweighted mean would train for Track and Shower alone.
+The classes are `pixel_labels` 1..`n_classes`: with the default 6, the six the PID probe scores;
+with 5, the five particle types of its 5-class score (`PID5_CLASSES`), Other (6) left out. A
+pixel outside them, Background (0, no truth) included, is not scored. The loss is
+class-balanced: the mean over the classes present in the view of each class's mean
+cross-entropy, the average macro-F1 is taken over. The class prevalences span two orders of
+magnitude, so an unweighted mean would train for Track and Shower alone.
 
 Labels are joined to `out` by row position, as extraction joins them. That holds when nothing
 adds rows to the view's forward: no term injects tokens into it, so the backbone emits on the
@@ -48,7 +50,7 @@ def _labels(per_image: list[Any], device: torch.device) -> torch.Tensor:
 
 
 class PidTerm(Term):
-    """Classify every truth-carrying pixel of the view into the six PID classes."""
+    """Classify every pixel of the view labelled 1..`n_classes` into those classes."""
 
     requires_teacher: ClassVar[bool] = False
     requires_masking: ClassVar[bool] = False
@@ -114,7 +116,7 @@ class PidTerm(Term):
                 f"and `out` {logits.shape[0]}. A term injecting tokens into this view adds rows; "
                 "pid cannot share a view with it."
             )
-        keep = labels > 0
+        keep = (labels > 0) & (labels <= self.n_classes)
         target = labels[keep] - 1
         scored = logits[keep]
         if target.numel() == 0:
