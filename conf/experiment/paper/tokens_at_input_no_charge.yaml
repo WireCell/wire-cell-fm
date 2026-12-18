@@ -1,14 +1,14 @@
 # @package _global_
 #
 # Tokens-at-input with the charge target off and the per-pixel occupancy question at
-# w_occ = 0.3 (Table tab:occ_input, no charge target).
+# w_occ = 0.3 (Table tab:ratio, occupancy only).
 
 defaults:
   - /experiment/paper/tokens_at_input
   - _self_
 
 run:
-  name: wcfm_mae_dense_input_c1_chg000
+  name: wcfm_mae_dense_input_c1_chg000_roundfix
 
 model:
   terms:

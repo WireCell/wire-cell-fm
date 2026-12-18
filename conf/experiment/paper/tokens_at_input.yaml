@@ -2,10 +2,11 @@
 #
 # Tokens-at-input: a `candidate` token at every pixel of every wiped cell, entering at the
 # encoder input; charge reads the rows those tokens create and places no token of its own;
-# the occupancy term is present at weight 0 (Tables tab:strategies_results, tab:readout,
-# tab:why, tab:occ_input, tab:maskratio, tab:ablations; label-efficiency backbone).
+# the occupancy term is present at weight 0; the loss is scaled by 65536 before backward
+# (Tables tab:strategies_results, tab:readout, tab:ratio, tab:maskratio). Every tokens-at-input
+# preset here inherits it.
 #
-# Seeds 43 and 44 add `run.seed=<n>` and `run.name=wcfm_mae_dense_input_c1_occw000_s<n>`.
+# Seeds 43 and 44 add `run.seed=<n>` and `run.name=wcfm_mae_dense_input_c1_occw000_s<n>_roundfix`.
 
 defaults:
   - /experiment/mae_frontier
@@ -13,7 +14,7 @@ defaults:
   - _self_
 
 run:
-  name: wcfm_mae_dense_input_c1_occw000
+  name: wcfm_mae_dense_input_c1_occw000_roundfix
 
 model:
   terms:
@@ -32,3 +33,6 @@ model:
       build_candidates: true
       cand_stride: 1
     copies: 1
+
+optim:
+  loss_scale: 65536

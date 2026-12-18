@@ -7,7 +7,7 @@ defaults:
   - _self_
 
 run:
-  name: wcfm_mae_dense_input_c1_occw000_wipe075
+  name: wcfm_mae_dense_input_c1_occw000_wipe075_roundfix
 
 model:
   augment:

@@ -8,7 +8,7 @@ defaults:
   - _self_
 
 run:
-  name: wcfm_mae_frontier_prenorm_lr60_c1_wipe075
+  name: wcfm_mae_frontier_prenorm_lr60_c1_wipe075_roundfix
 
 model:
   augment:

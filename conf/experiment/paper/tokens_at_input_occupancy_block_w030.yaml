@@ -1,9 +1,7 @@
 # @package _global_
 #
 # Tokens-at-input with the occupancy question per 2x2 block at `dec_half`, w_occ = 0.3
-# (Table tab:occ_input).
-#
-# Seeds 43 and 44 add `run.seed=<n>` and `run.name=wcfm_mae_dense_input_c1_occblk030_s<n>`.
+# (Sec. sec:res_strategies, the comparison with the charge-only headline).
 
 defaults:
   - /experiment/paper/tokens_at_input
@@ -11,7 +9,7 @@ defaults:
   - _self_
 
 run:
-  name: wcfm_mae_dense_input_c1_occblk030
+  name: wcfm_mae_dense_input_c1_occblk030_roundfix
 
 model:
   terms:

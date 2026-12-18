@@ -1,14 +1,14 @@
 # @package _global_
 #
 # Tokens-at-input with the occupancy question per pixel at `dec_full`, w_occ = 0.3
-# (Table tab:occ_input).
+# (Table tab:ratio, r = 0.15).
 
 defaults:
   - /experiment/paper/tokens_at_input
   - _self_
 
 run:
-  name: wcfm_mae_dense_input_c1
+  name: wcfm_mae_dense_input_c1_roundfix
 
 model:
   terms:

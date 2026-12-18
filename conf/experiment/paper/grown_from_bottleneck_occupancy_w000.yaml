@@ -1,13 +1,13 @@
 # @package _global_
 #
-# Grown-from-bottleneck with occupancy weight w_occ = 0.0 (Table tab:why).
+# Grown-from-bottleneck with occupancy weight w_occ = 0.0 (Table tab:ratio, r = 0).
 
 defaults:
   - /experiment/paper/grown_from_bottleneck
   - _self_
 
 run:
-  name: wcfm_mae_frontier_prenorm_lr60_c1_occw000
+  name: wcfm_mae_frontier_prenorm_lr60_c1_occw000_roundfix
 
 model:
   terms:

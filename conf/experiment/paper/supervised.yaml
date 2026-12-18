@@ -1,11 +1,20 @@
 # @package _global_
 #
-# Supervised reference: per-pixel PID on the labelled production minus the eval shards
-# (Sec. sec:labeleff_ref, Table tab:others).
+# Supervised reference: per-pixel PID over the five classes on the labelled production minus
+# the eval shards, the loss scaled by 65536 before backward (Table tab:labeleff, Sec.
+# sec:labeleff_ref).
 
 defaults:
   - /experiment/pid_supervised
   - _self_
 
 run:
-  name: wcfm_pid_supervised_dirA
+  name: wcfm_pid_supervised_dirA_c5_roundfix
+
+model:
+  terms:
+    pid:
+      n_classes: 5
+
+optim:
+  loss_scale: 65536

@@ -2,16 +2,17 @@
 #
 # Position-agnostic quarter-resolution tokens: the grown-from-bottleneck recipe with the
 # quarter-resolution tokens placed on the grown parents rather than at the removed pixels
-# (`grow_enc2`), charge injecting at `enc0` only, token norm on (Table tab:why).
+# (`grow_enc2`), charge injecting at `enc0` only, token norm on (Tables tab:strategies_results,
+# tab:readout; backbone of the label-efficiency study).
 #
-# Seeds 43 and 44 add `run.seed=<n>` and `run.name=wcfm_mae_frontier_growenc2_tokennorm_c1_s<n>`.
+# Seeds 43 and 44 add `run.seed=<n>` and `run.name=wcfm_mae_frontier_growenc2_tokennorm_c1_s<n>_roundfix`.
 
 defaults:
   - /experiment/paper/grown_from_bottleneck
   - _self_
 
 run:
-  name: wcfm_mae_frontier_growenc2_tokennorm_c1
+  name: wcfm_mae_frontier_growenc2_tokennorm_c1_roundfix
 
 model:
   terms:

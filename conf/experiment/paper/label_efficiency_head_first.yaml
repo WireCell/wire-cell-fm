@@ -1,9 +1,10 @@
 # @package _global_
 #
-# Label efficiency, first stage of the fine-tuned model: a linear PID head on `out` trained at
-# lr 1e-3 on the frozen grown-from-bottleneck backbone (seed 42, epoch 50), here on 10% of the
-# labelled events. Its last checkpoint starts label_efficiency_finetuned at 10%, 50% and 100%;
-# the 1% run starts from the 1% head. See README.md.
+# Label efficiency, first stage of the fine-tuned model: a linear PID head over the five
+# classes on `out` trained at lr 1e-3 on the frozen position-agnostic backbone (seed 42,
+# epoch 50), here on 10% of the labelled events. Its last checkpoint starts
+# label_efficiency_finetuned at 10%, 50% and 100%; the 1% run starts from the 1% head.
+# See README.md.
 #
 # Submitted as written, this resumes that run in its own directory; to train again,
 # give a new `run.name`.
@@ -13,7 +14,7 @@ defaults:
   - _self_
 
 run:
-  name: wcfm_pid_e2_frozenlr3_p10_preL
+  name: wcfm_pid_e2_frozenlr3_p10_prePA_c5_roundfix
   save_every: 20
   save_at: []
 
@@ -21,10 +22,14 @@ data:
   n_subset: 18974
 
 model:
-  init_from: /gpfs01/lbne/users/fm/mvicenzi/CONDOR_OUT/wcfm_mae_frontier_prenorm_lr60_c1/checkpoints/checkpoint_epoch50.pt
+  init_from: /gpfs01/lbne/users/fm/mvicenzi/CONDOR_OUT/wcfm_mae_frontier_growenc2_tokennorm_c1_roundfix/checkpoints/checkpoint_epoch50.pt
+  terms:
+    pid:
+      n_classes: 5
 
 optim:
   epochs: 100
   warmup_epochs: 10
   freeze_backbone: true
   lr: 1.0e-3
+  loss_scale: 65536

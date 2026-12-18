@@ -1,8 +1,8 @@
 # @package _global_
 #
-# Label efficiency, from scratch (Table tab:labeleff): the supervised reference's recipe from a
-# random backbone, here on 100% of the labelled events at the study's budget of ~5.9e4 steps.
-# Other fractions and seeds are overrides; see README.md.
+# Label efficiency, from scratch (Table tab:labeleff): the supervised reference's recipe over the
+# five classes from a random backbone, here on 100% of the labelled events at the study's budget
+# of ~5.9e4 steps. Other fractions and seeds are overrides; see README.md.
 #
 # Submitted as written, this resumes that run in its own directory; to train again,
 # give a new `run.name`.
@@ -12,10 +12,16 @@ defaults:
   - _self_
 
 run:
-  name: wcfm_pid_e2_scratch_p100
+  name: wcfm_pid_e2_scratch_p100_c5_roundfix
   save_every: 2
   save_at: []
+
+model:
+  terms:
+    pid:
+      n_classes: 5
 
 optim:
   epochs: 10
   warmup_epochs: 1
+  loss_scale: 65536

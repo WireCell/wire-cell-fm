@@ -2,14 +2,14 @@
 #
 # Tokens-at-input with at most 15% of the active pixels removed (Table tab:maskratio).
 #
-# Seeds 43 and 44 add `run.seed=<n>` and `run.name=wcfm_mae_dense_input_c1_occw000_wipe015_s<n>`.
+# Seeds 43 and 44 add `run.seed=<n>` and `run.name=wcfm_mae_dense_input_c1_occw000_wipe015_s<n>_roundfix`.
 
 defaults:
   - /experiment/paper/tokens_at_input
   - _self_
 
 run:
-  name: wcfm_mae_dense_input_c1_occw000_wipe015
+  name: wcfm_mae_dense_input_c1_occw000_wipe015_roundfix
 
 model:
   augment:

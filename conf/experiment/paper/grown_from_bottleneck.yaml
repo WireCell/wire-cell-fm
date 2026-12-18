@@ -1,18 +1,21 @@
 # @package _global_
 #
-# Grown-from-bottleneck, the paper headline: `mae_frontier` with one masked copy of each
-# event per step (Tables tab:strategies_results, tab:readout, tab:why, tab:maskratio,
-# tab:ablations; backbone of the label-efficiency study).
+# Grown-from-bottleneck: `mae_frontier` with one masked copy of each event per step and the
+# loss scaled by 65536 before backward (Tables tab:strategies_results, tab:readout, tab:ratio,
+# tab:maskratio). Every grown-from-bottleneck preset here inherits it.
 #
-# Seeds 43 and 44 add `run.seed=<n>` and `run.name=wcfm_mae_frontier_prenorm_lr60_c1_s<n>`.
+# Seeds 43 and 44 add `run.seed=<n>` and `run.name=wcfm_mae_frontier_prenorm_lr60_c1_s<n>_roundfix`.
 
 defaults:
   - /experiment/mae_frontier
   - _self_
 
 run:
-  name: wcfm_mae_frontier_prenorm_lr60_c1
+  name: wcfm_mae_frontier_prenorm_lr60_c1_roundfix
 
 model:
   augment:
     copies: 1
+
+optim:
+  loss_scale: 65536

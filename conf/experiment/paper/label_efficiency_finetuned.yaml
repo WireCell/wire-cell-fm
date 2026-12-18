@@ -1,9 +1,9 @@
 # @package _global_
 #
-# Label efficiency, fine-tuned (Table tab:labeleff): backbone and PID head both loaded from the
-# label_efficiency_head_first checkpoint (`model.init_heads`), then every parameter trained at
-# the supervised recipe's lr, here on 100% of the labelled events. Other fractions, backbones and
-# seeds are overrides; see README.md.
+# Label efficiency, fine-tuned (Table tab:labeleff): backbone and five-class PID head both loaded
+# from the label_efficiency_head_first checkpoint (`model.init_heads`), then every parameter
+# trained at the supervised recipe's lr, here on 100% of the labelled events. Other fractions,
+# backbones and seeds are overrides; see README.md.
 #
 # Submitted as written, this resumes that run in its own directory; to train again,
 # give a new `run.name`.
@@ -13,14 +13,18 @@ defaults:
   - _self_
 
 run:
-  name: wcfm_pid_e2_lpft_p100_preL
+  name: wcfm_pid_e2_lpft_p100_prePA_c5_roundfix
   save_every: 2
   save_at: []
 
 model:
-  init_from: /gpfs01/lbne/users/fm/mvicenzi/CONDOR_OUT/wcfm_pid_e2_frozenlr3_p10_preL/checkpoints/checkpoint_epoch100.pt
+  init_from: /gpfs01/lbne/users/fm/mvicenzi/CONDOR_OUT/wcfm_pid_e2_frozenlr3_p10_prePA_c5_roundfix/checkpoints/checkpoint_epoch100.pt
   init_heads: true
+  terms:
+    pid:
+      n_classes: 5
 
 optim:
   epochs: 10
   warmup_epochs: 1
+  loss_scale: 65536
