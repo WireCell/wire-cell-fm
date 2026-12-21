@@ -41,7 +41,10 @@ wcfm_mae_dense_input_c1_occw003_roundfix                 wcfm submit +experiment
 wcfm_mae_dense_input_c1_occw010_s43_roundfix             wcfm submit +experiment=paper/tokens_at_input_occupancy_pixel_w010 run.seed=43 run.name=wcfm_mae_dense_input_c1_occw010_s43_roundfix
 wcfm_mae_dense_input_c1_occw100_roundfix                 wcfm submit +experiment=paper/tokens_at_input model.terms.occupancy.weight=1.0 run.name=wcfm_mae_dense_input_c1_occw100_roundfix
 wcfm_mae_dense_input_c1_occw300_roundfix                 wcfm submit +experiment=paper/tokens_at_input model.terms.occupancy.weight=3.0 run.name=wcfm_mae_dense_input_c1_occw300_roundfix
+wcfm_mae_dense_input_c1_occw300_s43_roundfix             wcfm submit +experiment=paper/tokens_at_input model.terms.occupancy.weight=3.0 run.seed=43 run.name=wcfm_mae_dense_input_c1_occw300_s43_roundfix
+wcfm_mae_dense_input_c1_occw300_s44_roundfix             wcfm submit +experiment=paper/tokens_at_input model.terms.occupancy.weight=3.0 run.seed=44 run.name=wcfm_mae_dense_input_c1_occw300_s44_roundfix
 wcfm_mae_dense_input_c1_s43_roundfix                     wcfm submit +experiment=paper/tokens_at_input_occupancy_pixel_w030 run.seed=43 run.name=wcfm_mae_dense_input_c1_s43_roundfix
+wcfm_mae_dense_input_c1_s44_roundfix                     wcfm submit +experiment=paper/tokens_at_input_occupancy_pixel_w030 run.seed=44 run.name=wcfm_mae_dense_input_c1_s44_roundfix
 wcfm_mae_frontier_prenorm_lr60_c1_chg000_roundfix        wcfm submit +experiment=paper/grown_from_bottleneck model.terms.charge.weight=0.0 run.name=wcfm_mae_frontier_prenorm_lr60_c1_chg000_roundfix
 wcfm_mae_frontier_prenorm_lr60_c1_chg100_occw015_roundfix wcfm submit +experiment=paper/grown_from_bottleneck model.terms.charge.weight=1.0 model.terms.occupancy.weight=0.15 run.name=wcfm_mae_frontier_prenorm_lr60_c1_chg100_occw015_roundfix
 wcfm_mae_frontier_prenorm_lr60_c1_occw000_s43_roundfix   wcfm submit +experiment=paper/grown_from_bottleneck_occupancy_w000 run.seed=43 run.name=wcfm_mae_frontier_prenorm_lr60_c1_occw000_s43_roundfix
@@ -52,6 +55,7 @@ wcfm_mae_frontier_prenorm_lr60_c1_occw100_s43_roundfix   wcfm submit +experiment
 wcfm_mae_frontier_prenorm_lr60_c1_occw300_roundfix       wcfm submit +experiment=paper/grown_from_bottleneck model.terms.occupancy.weight=3.0 run.name=wcfm_mae_frontier_prenorm_lr60_c1_occw300_roundfix
 wcfm_pid_supervised_dirA_c5_roundfix                     wcfm submit +experiment=paper/supervised run.name=wcfm_pid_supervised_dirA_c5_roundfix
 wcfm_polarmae_200k_10M_lr35_gnorm                        wcfm submit +experiment=paper/polarmae
+wcfm_polarmae_200k_10M_lr35_gnorm_s43                    wcfm submit +experiment=paper/polarmae run.seed=43 run.name=wcfm_polarmae_200k_10M_lr35_gnorm_s43
 #
 # --- label efficiency (Table tab:labeleff), five classes, position-agnostic backbone
 wcfm_pid_e2_frozencat_p100_prePA43_s43_c5_roundfix       wcfm submit +experiment=paper/label_efficiency_frozen data.n_subset=-1 optim.epochs=10 optim.warmup_epochs=1 run.save_every=2 'run.save_at=[]' model.init_from=/gpfs01/lbne/users/fm/mvicenzi/CONDOR_OUT/wcfm_mae_frontier_growenc2_tokennorm_c1_s43_roundfix/checkpoints/checkpoint_epoch50.pt run.seed=43 run.name=wcfm_pid_e2_frozencat_p100_prePA43_s43_c5_roundfix
