@@ -34,8 +34,11 @@ STAGES: dict[str, tuple[str, str, str]] = {
     "vertex": ("probe_vertex", "vertex_{tag}.json", "is a pixel near the interaction point?"),
     "event": ("probe_event", "event_{tag}.json", "interaction flavor, pooled k-NN"),
     "spectrum": ("probe_spectrum", "spectrum_{tag}.json", "how many directions carry signal?"),
+    "spice": ("probe_spice", "spice_{tag}.json", "tracks and showers apart, SPICE head"),
 }
 
+#: `spice` is left out: it needs a store extracted with `spice=True`, and it trains two heads for
+#: 20,000 steps each and clusters ~4,000 events, about an hour per tap on a CPU slot.
 DEFAULT_STAGES = "pid,knn,overlap,instance,vertex,event,spectrum"
 
 

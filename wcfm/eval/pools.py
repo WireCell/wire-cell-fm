@@ -37,10 +37,14 @@ from .taxonomy import PID_CLASSES, PIXEL_CLASS_NAMES
 __all__ = [
     "DEFAULT_POOL_PER_CLASS",
     "EVENT_POOLED_FROM",
+    "SPICE_CLASSES",
+    "SPICE_TABLES",
     "PoolSpec",
     "draw_pools",
     "instance_truth_mask",
     "overlap_contamination",
+    "spice_instance_keys",
+    "spice_scored",
     "truth_mask",
 ]
 
@@ -55,6 +59,17 @@ DEFAULT_POOL_PER_CLASS = 10_000
 #: that never looks at a pixel. The pooled vectors are feature-dependent, so they live in the
 #: feature store next to the blocks rather than in `pools.npz`.
 EVENT_POOLED_FROM = "event_sample"
+
+#: The pixel label each `probe_spice` class groups into instances.
+SPICE_CLASSES = {"track": 1, "shower": 2}
+
+#: The rich-tier tables a shower's ancestry is read from, first match wins per track id. Each
+#: is an event-indexed CSR: `<table>_offsets`, `<table>_trackid`, `<table>_motherid`,
+#: `<table>_pid`.
+SPICE_TABLES = ("mcpart", "simchnl")
+
+#: The particles a shower's root walk climbs through: e-, e+, gamma.
+_EM_PDG = frozenset((11, -11, 22))
 
 
 @dataclass
@@ -83,6 +98,16 @@ class PoolSpec:
     #: `probe_instance.DEFAULT_MAX_QUERIES`. 0 draws no instance pool: its rows are every pixel
     #: of every event holding a query, so it alone puts nearly every pixel into a pooled store.
     instance_max_queries: int = 100_000
+
+    #: `probe_spice`'s population, drawn only when `spice` is set: every scored Track and
+    #: Shower pixel of every event, the training side capped at `spice_max_pixels` per event,
+    #: ~25 M rows, so a store drawn with `instance_max_queries=0` grows ~8x with it.
+    #: `spice_tune_events` of the training-side events pick the clustering thresholds and the
+    #: rest train the head; true instances under `spice_min_pixels` are not scored.
+    spice: bool = False
+    spice_tune_events: int = 300
+    spice_max_pixels: int = 1_500
+    spice_min_pixels: int = 10
 
     #: `probe_event.DEFAULT_MAX_PIXELS_PER_EVENT`.
     event_max_per_event: int = 2_000
@@ -170,6 +195,131 @@ def instance_truth_mask(pixel_labels: np.ndarray, pixel_trackid: np.ndarray):
     tid = np.asarray(pixel_trackid)
     lab = np.asarray(pixel_labels).astype(np.int64)
     return np.abs(tid.astype(np.int64)), (lab != 0) & (tid != 0)
+
+
+def spice_instance_keys(
+    pixel_labels: np.ndarray,
+    pixel_trackid: np.ndarray,
+    offsets: np.ndarray,
+    cls: str,
+    tables: dict[str, np.ndarray] | None = None,
+) -> np.ndarray:
+    """The instance each pixel belongs to for one `SPICE_CLASSES` class; 0 = not in the class.
+
+    `track`: Track pixels, keyed by `|trackid|`, one simulated particle. `shower`: Shower
+    pixels, keyed by the topmost e+-/gamma ancestor of `|trackid|`, so all pixels from one
+    primary electromagnetic particle share a key and each photon of a pi0 is its own shower.
+    The ancestry comes from `tables` (`SPICE_TABLES`, see there), read per event.
+
+    Keys are unique within an event only. A pixel's key depends on its own track id and its
+    event's tables alone, so the extraction's draw and the probe, which reads a row subset,
+    compute the same key for the same pixel.
+    """
+    lab = np.asarray(pixel_labels).astype(np.int64)
+    key = np.where(lab == SPICE_CLASSES[cls], np.abs(np.asarray(pixel_trackid).astype(np.int64)), 0)
+    if cls == "track":
+        return key
+    offsets = np.asarray(offsets)
+    for e in range(len(offsets) - 1):
+        ks = key[offsets[e] : offsets[e + 1]]  # a view: the roots are written into `key`
+        nz = ks != 0
+        if not nz.any():
+            continue
+        mother, pdg = _ancestry(tables, e)
+        u, inv = np.unique(ks[nz], return_inverse=True)
+        ks[nz] = np.array([_shower_root(k, mother, pdg) for k in u.tolist()], np.int64)[inv]
+    return key
+
+
+def _ancestry(tables: dict[str, np.ndarray], e: int) -> tuple[dict, dict]:
+    """`(mother, pdg)` by `|trackid|` for event `e`, the first table listing a track winning."""
+    mother: dict[int, int] = {}
+    pdg: dict[int, int] = {}
+    for t in SPICE_TABLES:
+        a, z = (int(v) for v in tables[f"{t}_offsets"][e : e + 2])
+        for k, mo, pd in zip(
+            tables[f"{t}_trackid"][a:z].tolist(),
+            tables[f"{t}_motherid"][a:z].tolist(),
+            tables[f"{t}_pid"][a:z].tolist(),
+            strict=True,
+        ):
+            mother.setdefault(abs(k), abs(mo))
+            pdg.setdefault(abs(k), pd)
+    return mother, pdg
+
+
+def _shower_root(k: int, mother: dict, pdg: dict) -> int:
+    """Climb from `k` while the mother is an e+-/gamma; the walk is capped against cycles."""
+    cur = k
+    for _ in range(500):
+        mo = mother.get(cur, 0)
+        if mo == 0 or pdg.get(mo) not in _EM_PDG:
+            break
+        cur = mo
+    return cur
+
+
+def spice_scored(key: np.ndarray, offsets: np.ndarray, min_pixels: int) -> np.ndarray:
+    """Pixels whose instance (`spice_instance_keys`) has at least `min_pixels` in its event."""
+    key = np.asarray(key)
+    nz = np.flatnonzero(key)
+    ev = pixel_event_index(offsets)[nz]
+    _, inv, cnt = np.unique(ev * (1 << 32) + key[nz], return_inverse=True, return_counts=True)
+    scored = np.zeros(len(key), dtype=bool)
+    scored[nz] = cnt[inv.ravel()] >= min_pixels
+    return scored
+
+
+def _spice_rows(scored, offsets, events, cap: int, seed: int) -> np.ndarray:
+    """The scored pixels of `events`, at most `cap` per event (seeded, without replacement)."""
+    rng = np.random.RandomState(seed)
+    out = [_empty()]
+    for e in np.sort(events).tolist():
+        lo = int(offsets[e])
+        idx = lo + np.flatnonzero(scored[lo : int(offsets[e + 1])])
+        if len(idx) > cap:
+            idx = np.sort(rng.choice(idx, cap, replace=False))
+        out.append(idx)
+    return np.concatenate(out).astype(np.int64)
+
+
+def _spice_pools(truth, offsets, spec: PoolSpec) -> dict[str, np.ndarray]:
+    """`spice_<class>_{train,tune,test}` for every class whose truth is present.
+
+    Test: every scored pixel of the held-out events, the same split every other probe uses.
+    Tune: the first `spice_tune_events` training-side events that hold a scored instance, in the
+    split's own permutation order; train: every other training-side event. Both are capped at
+    `spice_max_pixels` rows per event. Scoring is decided on the whole event before the
+    cap, so a capped instance still counts as the one the truth defines.
+    """
+    pools: dict[str, np.ndarray] = {}
+    n_events = len(offsets) - 1
+    is_train = event_split(n_events, spec.seed, spec.train_frac)
+    perm = np.random.RandomState(spec.seed).permutation(n_events)
+    train_order = perm[is_train[perm]]
+    pixel_event = pixel_event_index(offsets)
+    want = [f"{t}_{c}" for t in SPICE_TABLES for c in ("offsets", "trackid", "motherid", "pid")]
+    for cls in SPICE_CLASSES:
+        if cls == "shower" and any(k not in truth for k in want):
+            spec.notes["spice_shower"] = "no rich-tier tables: shower ancestry is unknown"
+            continue
+        key = spice_instance_keys(
+            truth["pixel_labels"], truth["pixel_trackid"], offsets, cls, truth
+        )
+        scored = spice_scored(key, offsets, spec.spice_min_pixels)
+        has = np.bincount(pixel_event[scored], minlength=n_events) > 0
+        order = train_order[has[train_order]]
+        tu_ev, tr_ev = order[: spec.spice_tune_events], order[spec.spice_tune_events :]
+        pools[f"spice_{cls}_train"] = _spice_rows(
+            scored, offsets, tr_ev, spec.spice_max_pixels, spec.seed
+        )
+        pools[f"spice_{cls}_tune"] = _spice_rows(
+            scored, offsets, tu_ev, spec.spice_max_pixels, spec.seed + 1
+        )
+        pools[f"spice_{cls}_test"] = np.flatnonzero(scored & ~is_train[pixel_event]).astype(
+            np.int64
+        )
+    return pools
 
 
 # ------------------------------------------------------------------------------- the draws
@@ -412,6 +562,15 @@ def draw_pools(
         pools["instance_event_rows"] = np.where(itm & wanted[pixel_event])[0].astype(np.int64)
     else:
         spec.notes["instance"] = "no pixel_trackid: instance truth is absent"
+
+    # -- probe_spice: whole events, grouped into instances. Gated like the instance pool,
+    #    because its test side alone is ~10 M rows.
+    if not spec.spice:
+        spec.notes["spice"] = "not drawn: spice=False"
+    elif "pixel_trackid" in truth:
+        pools.update(_spice_pools(truth, offsets, spec))
+    else:
+        spec.notes["spice"] = "no pixel_trackid: instance truth is absent"
 
     # -- probe_vertex: needs the projection, so it needs to know which wire plane this is.
     if "vertex_xyz" not in truth:
