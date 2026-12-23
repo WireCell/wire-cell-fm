@@ -53,6 +53,7 @@ submit options:
                         tap needs --upcast. Not `out` goes to probes/<tap>/ (default: out)
   --upcast              forwarded to every extract node (see extract options)
   --no-instance         forwarded to every extract node; needs `instance` left out of --stages
+  --spice               forwarded to every extract node; needed for `spice` in --stages
   --rows=all|pooled     row space                (default: all)
   --max-images=N        cap on EVENTS            (default: 10000)
   --eval-set-root=P     share an eval set across runs
@@ -93,6 +94,9 @@ extract options:
   --no-instance       draw no instance pool: under --rows=pooled the store then holds about
                       2.9 M rows rather than every pixel (~18x smaller). The instance probe
                       cannot run on it; leave `instance` out of --stages
+  --spice             draw the SPICE pools (`probe_spice`): every scored Track and Shower
+                      pixel, at most 1500 per class per training-side event, ~25 M rows. Off
+                      by default: a --no-instance store grows ~8x with it
   --device=cuda|cpu   (default: cuda if available)
   --eval-set-root=P   share an eval set across runs (default: <run_dir>/features/eval_set)
   --data=NAME         the production to score on (default:
@@ -332,6 +336,7 @@ def _extract(argv: list[str]) -> int:
             pool_per_class=pool_per_class,
             pool_seed=pool_seed,
             no_instance=bool(flags.get("no-instance")),
+            spice=bool(flags.get("spice")),
             device=device,
             batch_size=batch_size,
             seed=seed,
@@ -539,6 +544,13 @@ def _submit(argv: list[str]) -> int:
             file=sys.stderr,
         )
         return 2
+    if "spice" in stages.split(",") and not flags.get("spice"):
+        print(
+            "wcfm eval submit: the spice probe needs the SPICE pools, which extraction draws "
+            "only with --spice; add it",
+            file=sys.stderr,
+        )
+        return 2
 
     # The checkout is packaged, not read in place: every node transfers one archive of this
     # tree (`wcfm/cli/jobpack.py`) and unpacks it into its own scratch. A DAG's later nodes
@@ -593,7 +605,7 @@ def _submit(argv: list[str]) -> int:
         max_extract=int(flags.get("maxjobs", 0)),
         extract_flags=tuple(
             f"--{k}={flags[k]}"
-            for k in ("data", "batch-size", "upcast", "no-instance")
+            for k in ("data", "batch-size", "upcast", "no-instance", "spice")
             if k in flags
         ),
     )

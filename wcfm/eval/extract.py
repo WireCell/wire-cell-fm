@@ -146,6 +146,7 @@ def extract(
     view: str = "",
     pool_spec: PoolSpec | None = None,
     no_instance: bool = False,
+    spice: bool = False,
     gradient_batches: int = 0,
     git_sha: str = "",
     map_location: str | None = None,
@@ -206,6 +207,7 @@ def extract(
     spec.per_class = int(pool_per_class)
     if no_instance:
         spec.instance_max_queries = 0
+    spec.spice = bool(spice)
     spec.seed = int(pool_seed)
     row_index, pools, event_sample = _draw_pools(
         truth=truth,

@@ -375,10 +375,10 @@ def test_a_store_without_the_requested_or_upcast_tap_is_re_extracted(tmp_path):
     store = tmp_path / "store"
     store.mkdir()
 
-    def run(prov, taps, upcast, instance="1"):
+    def run(prov, taps, upcast, instance="1", spice="0"):
         prov = {"checkpoint_sha256": hashlib.sha256(b"weights").hexdigest(), **prov}
         (store / "provenance.json").write_text(json.dumps(prov))
-        args = ["bash", str(script), str(ckpt), str(store), taps, upcast, instance]
+        args = ["bash", str(script), str(ckpt), str(store), taps, upcast, instance, spice]
         return subprocess.run(args, capture_output=True).returncode
 
     out_only = {"taps": ["out"], "tap_strides": {"out": 1}}
@@ -398,3 +398,8 @@ def test_a_store_without_the_requested_or_upcast_tap_is_re_extracted(tmp_path):
     lean = {**out_only, "pool_spec": {"instance_max_queries": 0}}
     assert run(lean, "-", "0", "0") == 1
     assert run(lean, "-", "0", "1") == 0
+    # the SPICE pools are drawn only on request, so the spice probe re-extracts without them
+    assert run(out_only, "-", "0", "1", "1") == 0
+    with_spice = {**out_only, "pool_spec": {"spice": True}}
+    assert run(with_spice, "-", "0", "1", "1") == 1
+    assert run(with_spice, "-", "0", "1", "0") == 1

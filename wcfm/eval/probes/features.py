@@ -83,6 +83,9 @@ class Features:
     #: The underlying store and eval set, for anything that wants them directly.
     store: FeatureStore | None = None
     eval_set: EvalSet | None = None
+    #: Where `eval_set` lives, for the full-length arrays a probe reads itself: `probe_spice`
+    #: reads the rich tier's event-indexed tables, which are not per-pixel and so not in `truth`.
+    eval_set_root: Path | None = None
     prov: Provenance | None = None
     pool_spec: PoolSpec = field(default_factory=PoolSpec)
     charge_params: dict[str, Any] = field(default_factory=dict)
@@ -277,6 +280,7 @@ def load_features(
         provenance=_provenance_dict(prov, eval_set),
         store=store,
         eval_set=eval_set,
+        eval_set_root=es_root,
         prov=prov,
         pool_spec=PoolSpec.from_dict(prov.pool_spec),
         charge_params=dict(prov.charge_transform_params or {}),

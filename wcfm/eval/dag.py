@@ -287,7 +287,8 @@ def build_dag(plan: DagPlan) -> dict[Path, str]:
             # done", so the probes below it still run.
             f"SCRIPT PRE {ex_name} {dag_dir / 'stale.sh'} {ckpt} {store} {plan.taps or '-'} "
             f"{_upcast_arg(plan.extract_flags)} "
-            f"{int('instance' in plan.stages.split(','))}",
+            f"{int('instance' in plan.stages.split(','))} "
+            f"{int('spice' in plan.stages.split(','))}",
             f"PRE_SKIP {ex_name} 1",
             f"RETRY {ex_name} {plan.retry}",
             f"RETRY {pr_name} {plan.retry}",
@@ -338,6 +339,7 @@ _STALE_SH = """#!/bin/bash
 #   $1 checkpoint   $2 store directory   $3 taps requested (comma-separated, `-` for none)
 #   $4 0 when the taps keep their own coordinates, else the upcast mode (parent or idw)
 #   $5 1 when the probes include the instance stage, which needs the store's instance pool
+#   $6 1 when the probes include the spice stage, which needs the store's SPICE pools
 #
 # An extraction is current when provenance.json's checkpoint_sha256 matches this checkpoint's
 # bytes and it holds every requested tap, upcast when asked. Comparing modification times is
@@ -351,6 +353,7 @@ store=$2
 taps=${3:--}
 upcast=${4:-0}
 instance=${5:-1}
+spice=${6:-0}
 prov="${store}/provenance.json"
 
 [ -f "$prov" ] || { echo "no ${prov}: extracting"; exit 0; }
@@ -373,9 +376,11 @@ elif sys.argv[3] != "0" and want and {True: "parent"}.get(
     print("upcast-mode")
 elif sys.argv[4] == "1" and int((p.get("pool_spec") or {}).get("instance_max_queries", 1)) == 0:
     print("no-instance-pool")
+elif sys.argv[5] == "1" and not (p.get("pool_spec") or {}).get("spice", False):
+    print("no-spice-pool")
 else:
     print(p.get("checkpoint_sha256", ""))
-' "$prov" "$taps" "$upcast" "$instance")
+' "$prov" "$taps" "$upcast" "$instance" "$spice")
 actual=$(sha256sum "$ckpt" | cut -d" " -f1)
 
 if [ -n "$recorded" ] && [ "$recorded" = "$actual" ]; then
