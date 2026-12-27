@@ -25,7 +25,7 @@ presets too; compose `runs.txt` again after one (see the last section).
 ## What "reproduces" means here
 
 Each line of `runs.txt` was composed and compared, key by key, with the run's saved
-`<run>/config.yaml` on 2026-12-18. Every key matches, with these exceptions:
+`<run>/config.yaml`, last on 2026-12-27. Every key matches, with these exceptions:
 - `run.output_root` and `data.cache_dir`, which belong to the machine.
 - Keys added after a run was made, whose defaults are the behaviour the run had:
   - `model.terms.pid.n_classes: 6`, for the pre-training runs made before the five-class head;
@@ -37,9 +37,6 @@ Each line of `runs.txt` was composed and compared, key by key, with the run's sa
   - `wcfm_mae_frontier_prenorm_lr60_c1_chg100_occw015_roundfix` is
     `wcfm_mae_frontier_prenorm_lr60_c1_dyn_c1_o0p15`.
 
-Runs with no `config.yaml` yet were still queued on 2026-12-18 (DINO seeds 43 and 44 and four
-tokens-at-input extra seeds); compose their lines once they exist.
-
 The configuration does not pin the code. The code each run trained with is in its
 `<run>/job/repo.tgz`.
 
@@ -50,24 +47,34 @@ rerun reproduces its configuration, but not its initial weights.
 
 ## Pre-training
 
+The paper's two headline models are `position_agnostic` (grown-from-bottleneck: mask token at
+`enc0` only, candidate tokens at `enc1` and `enc2`, fixed token norm) and
+`tokens_at_input_occupancy_pixel_w030` (tokens-at-input with w_occ/w_charge = 0.3/2). The presets
+named only after a strategy are not the headlines: `grown_from_bottleneck` also injects the mask
+token at `enc2` and leaves the token norm free, and `tokens_at_input` has no occupancy term
+(w_occ = 0). They are the base of the loss-ratio and masking-ratio scans.
+
 | paper | preset | seeds |
 |---|---|---|
-| Grown-from-bottleneck (`tab:strategies_results`, `tab:readout`) | `grown_from_bottleneck` | 42, 43, 44 |
-| Position-agnostic, the headline (`tab:strategies_results`, `tab:readout`; label-efficiency backbone) | `position_agnostic` | 42, 43, 44 |
-| Tokens-at-input (`tab:strategies_results`, `tab:readout`; `tab:ratio` r = 0) | `tokens_at_input` | 42, 43, 44 |
-| `tab:ratio`, grown-from-bottleneck, w_occ = 0, 0.03, 1 (r = 0, 0.015, 0.5) | `grown_from_bottleneck_occupancy_w{000,003,100}` | 42, 43 |
-| `tab:ratio`, grown-from-bottleneck, other r | `grown_from_bottleneck` with `model.terms.occupancy.weight` or `model.terms.charge.weight` (see `runs.txt`) | 42 |
-| `tab:ratio`, tokens-at-input, w_occ = 0.1, 0.3 (r = 0.05, 0.15) | `tokens_at_input_occupancy_pixel_w{010,030}` | 42, 43 |
-| `tab:ratio`, tokens-at-input, other r | `tokens_at_input` with `model.terms.occupancy.weight` (see `runs.txt`) | 42 |
+| Grown-from-bottleneck headline (`tab:readout`, `fig:training_curves`, `fig:confusion`, `fig:readout`, `tab:others`; label-efficiency backbone) | `position_agnostic` | 42, 43, 44 |
+| Tokens-at-input headline (the same tables and figures) | `tokens_at_input_occupancy_pixel_w030` | 42, 43, 44 |
+| `tab:ratio`, grown column, r = 0.15 (w_charge = 2, w_occ = 0.3); `tab:maskratio`, grown, f_mask = 0.5 | `grown_from_bottleneck` | 42, 43, 44 |
+| `tab:ratio`, grown, w_occ = 0, 0.03, 1 (r = 0, 0.015, 0.5) | `grown_from_bottleneck_occupancy_w{000,003,100}` | 42, 43 |
+| `tab:ratio`, grown, r = 0.005, 0.05, 1.5, 0.15 at w_charge = 1, occupancy only | `grown_from_bottleneck` with `model.terms.occupancy.weight` or `model.terms.charge.weight` (see `runs.txt`) | 42 |
+| `tab:ratio`, tokens-at-input, charge only; `tab:maskratio`, tokens-at-input, f_mask = 0.5 | `tokens_at_input` | 42, 43, 44 |
+| `tab:ratio`, tokens-at-input, w_occ = 0.1 (r = 0.05) | `tokens_at_input_occupancy_pixel_w010` | 42, 43 |
+| `tab:ratio`, tokens-at-input, w_occ = 3 (r = 1.5) | `tokens_at_input` with `model.terms.occupancy.weight=3.0` | 42, 43, 44 |
+| `tab:ratio`, tokens-at-input, w_occ = 0.01, 0.03, 1 (r = 0.005, 0.015, 0.5) | `tokens_at_input` with `model.terms.occupancy.weight` (see `runs.txt`) | 42 |
 | `tab:ratio`, tokens-at-input, occupancy only | `tokens_at_input_no_charge` | 42 |
-| `sec:why_tok`, no quarter-resolution token | `grown_from_bottleneck_no_quarter_token` | 42 |
-| `sec:why_tok`, no occupancy term | `grown_from_bottleneck` with `'~model.terms.occupancy' 'model.backbone.inject_roles=[masked]'` (see `runs.txt`) | 42 |
-| `sec:res_strategies`, tokens-at-input with occupancy per 2x2 block at `dec_half` | `tokens_at_input_occupancy_block_w030` | 42 |
-| `tab:maskratio`, grown-from-bottleneck | `grown_from_bottleneck_mask_ratio_{015,025,035,075}` | 42 |
+| `tab:maskratio`, grown | `grown_from_bottleneck_mask_ratio_{015,025,035,075}` | 42 |
 | `tab:maskratio`, tokens-at-input | `tokens_at_input_mask_ratio_{015,025,035,075}` | 42, 43, 44 (`035`, `075`: 42) |
 | `tab:others`, DINO | `dino` | 42, 43, 44 |
-| `tab:others`, PoLAr-MAE | `polarmae` | 42 |
+| `tab:others`, point-cloud MAE | `polarmae` | 42, 43 |
 | Supervised reference (`tab:labeleff`) | `supervised` | 42 |
+
+Three presets train variants the paper does not report: `grown_from_bottleneck_no_quarter_token`,
+`tokens_at_input_occupancy_block_w030` (occupancy per 2x2 block at `dec_half`), and
+`grown_from_bottleneck` without its occupancy term (the `chargeonly` line of `runs.txt`).
 
 A seed other than 42 adds `run.seed=<n>` and a run name with `_s<n>` before `_roundfix`, as
 listed in `runs.txt`.

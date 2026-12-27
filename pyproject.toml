@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wire-cell-fm"
-version = "0.0.1"
+version = "0.1.0"
 description = "A training framework for sparse-detector foundation models, and a model that runs on it"
 requires-python = ">=3.11,<3.12"
 readme = "README.md"
